@@ -22,14 +22,14 @@ jobs:
     env:
       CF_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
       CF_ZONE: ${{ vars.CLOUDFLARE_ZONE_ID || '75d5ab71f3abf98bc88817c0b383b566' }}
-      ACTIVE: ${{ vars.CLOUDFLARE_FALLBACK_ACTIVE || 'true' }}
+      ACTIVE: ${{ vars.CLOUDFLARE_FALLBACK_ACTIVE || 'false' }}
       DRY_RUN: ${{ github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.dry_run) }}
     steps:
       - name: Guarded health check and emergency redirect
         shell: bash
         run: |
           python3 - <<'PY'
-          import json, os, re, time, urllib.request, urllib.error
+          import json, os, re, time, subprocess, urllib.request, urllib.error
           from concurrent.futures import ThreadPoolExecutor
 
           VISIT = 'https://visit.contevanou.com/'
@@ -51,21 +51,32 @@ jobs:
           opener = urllib.request.build_opener(NoRedirect)
 
           def api(path, method='GET', payload=None, base=None):
-              data = json.dumps(payload).encode() if payload is not None else None
-              req = urllib.request.Request((base or API) + path, data=data, method=method,
-                  headers={'Authorization': 'Bearer ' + TOKEN, 'Content-Type': 'application/json'})
+              # Use curl, as in Cloudflare's documented API examples.
+              if not re.fullmatch(r'[A-Za-z0-9_-]+', TOKEN):
+                  raise SystemExit('Unexpected API token format; no request sent.')
+              cmd = ['curl', '--silent', '--show-error', '--max-time', '15',
+                     '--request', method, '--config', '-',
+                     '--header', 'Accept: application/json',
+                     '--header', 'Content-Type: application/json',
+                     '--write-out', '\\n%{http_code}',
+                     (base or API) + path]
+              config = 'header = "Authorization: Bearer ' + TOKEN + '"\\n'
+              if payload is not None:
+                  cmd += ['--data-binary', json.dumps(payload)]
+              p = subprocess.run(cmd, input=config, text=True, capture_output=True)
+              if p.returncode:
+                  raise SystemExit('Cloudflare transport error: curl ' + str(p.returncode))
+              body, _, status = p.stdout.rpartition('\\n')
               try:
-                  with opener.open(req, timeout=12) as response:
-                      result = json.load(response)
-              except urllib.error.HTTPError as exc:
-                  try:
-                      errors = json.load(exc).get('errors', [])
-                      codes = [e.get('code') for e in errors if isinstance(e.get('code'), int)]
-                  except (ValueError, TypeError, AttributeError):
-                      codes = []
-                  raise SystemExit('Cloudflare API HTTP ' + str(exc.code) + '; error codes: ' + str(codes))
-              if not result.get('success'):
-                  raise SystemExit('Cloudflare API rejected request; inspect configuration.')
+                  result = json.loads(body)
+              except ValueError:
+                  marker = re.search(r'error code:\\s*(\\d+)', body, re.I)
+                  raise SystemExit('Cloudflare non-JSON HTTP ' + status +
+                                   '; edge error: ' + (marker.group(1) if marker else 'not identified') +
+                                   '; body bytes: ' + str(len(body)))
+              if status != '200' or not result.get('success'):
+                  codes = [e.get('code') for e in result.get('errors', []) if isinstance(e, dict)]
+                  raise SystemExit('Cloudflare API HTTP ' + status + '; error codes: ' + str(codes))
               return result['result']
 
           def current():
