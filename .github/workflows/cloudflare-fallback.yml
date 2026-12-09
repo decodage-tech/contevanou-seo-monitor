@@ -69,7 +69,16 @@ jobs:
               return result['result']
 
           def current():
-              rs = api(PHASE)
+              try:
+                  rs = api(PHASE)
+              except SystemExit as exc:
+                  if 'HTTP 403' not in str(exc):
+                      raise
+                  print('Phase endpoint forbidden; trying documented ruleset list.')
+                  candidates = [x for x in api('/rulesets') if x.get('phase') == 'http_request_dynamic_redirect' and x.get('kind') == 'zone']
+                  if len(candidates) != 1:
+                      raise SystemExit('Expected one dynamic redirect ruleset; no change.')
+                  rs = api('/rulesets/' + candidates[0]['id'])
               matches = [r for r in rs.get('rules', []) if r.get('description') == RULE]
               if len(matches) != 1:
                   raise SystemExit('Expected exactly one named emergency rule; no change.')
