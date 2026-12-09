@@ -53,8 +53,7 @@ jobs:
           def api(path, method='GET', payload=None, base=None):
               data = json.dumps(payload).encode() if payload is not None else None
               req = urllib.request.Request((base or API) + path, data=data, method=method,
-                  headers={'Authorization': 'Bearer ' + TOKEN, 'Content-Type': 'application/json',
-                           'Accept': 'application/json', 'User-Agent': 'ContevanouHealthMonitor/1.0'})
+                  headers={'Authorization': 'Bearer ' + TOKEN, 'Content-Type': 'application/json'})
               try:
                   with opener.open(req, timeout=12) as response:
                       result = json.load(response)
@@ -64,6 +63,8 @@ jobs:
                       errors = json.loads(body).get('errors', [])
                       codes = [e.get('code') for e in errors if isinstance(e, dict)]
                       print('Cloudflare API JSON error codes:', codes)
+                      words = ' '.join(str(e.get('message', '')) for e in errors if isinstance(e, dict)).lower()
+                      print('Error categories:', [w for w in ('invalid', 'authentication', 'unauthorized', 'permission', 'forbidden', 'expired', 'token', 'zone', 'scope', 'not found', 'not authorized', 'access denied') if w in words])
                   except (ValueError, TypeError, AttributeError):
                       marker = re.search(r'error code:\s*(\d+)', body, re.I)
                       print('Cloudflare non-JSON response; edge error:', marker.group(1) if marker else 'unknown',
@@ -137,11 +138,18 @@ jobs:
 
           print('Health check - public, worker:', pair(), 'English:', probe(TARGET, gallery=False))
           verify_path = '/accounts/5b264821870004df33f4ab19b42e55fa/tokens/verify' if TOKEN.startswith('cfat_') else '/user/tokens/verify'
-          verified = api(verify_path, base='https://api.cloudflare.com/client/v4')
-          if verified.get('status') != 'active':
-              raise SystemExit('Cloudflare token is not active; no change.')
-          print('Cloudflare token is active.')
+          print('Token category:', 'account' if TOKEN.startswith('cfat_') else 'user' if TOKEN.startswith('cfut_') else 'legacy or unknown')
+          verification_ok = False
+          try:
+              verified = api(verify_path, base='https://api.cloudflare.com/client/v4')
+              verification_ok = verified.get('status') == 'active'
+              print('Token verification active:', verification_ok)
+          except SystemExit as exc:
+              print('Token verification:', str(exc))
+          print('Testing redirect phase independently (GET only).')
           _, rule = current()
+          if not verification_ok:
+              raise SystemExit('Redirect read succeeded but token verification failed; no write.')
           print('Validated exact emergency rule; enabled:', rule['enabled'], 'dry run:', DRY)
           if not rule['enabled']:
               for n in range(3):
