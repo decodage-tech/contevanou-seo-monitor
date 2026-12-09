@@ -60,17 +60,19 @@ jobs:
                      '--header', 'Content-Type: application/json',
                      '--write-out', '\\n%{http_code}',
                      (base or API) + path]
-              config = 'header = "Authorization: Bearer ' + TOKEN + '"\\n'
+              config = 'header = "Authorization: Bearer ' + TOKEN + '"' + chr(10)
               if payload is not None:
                   cmd += ['--data-binary', json.dumps(payload)]
               p = subprocess.run(cmd, input=config, text=True, capture_output=True)
               if p.returncode:
                   raise SystemExit('Cloudflare transport error: curl ' + str(p.returncode))
-              body, _, status = p.stdout.rpartition('\\n')
+              body, _, status = p.stdout.rpartition(chr(10))
+              if not re.fullmatch(r'\d{3}', status):
+                  raise SystemExit('Unexpected curl status format; no data logged.')
               try:
                   result = json.loads(body)
               except ValueError:
-                  marker = re.search(r'error code:\\s*(\\d+)', body, re.I)
+                  marker = re.search(r'error code:\s*(\d+)', body, re.I)
                   raise SystemExit('Cloudflare non-JSON HTTP ' + status +
                                    '; edge error: ' + (marker.group(1) if marker else 'not identified') +
                                    '; body bytes: ' + str(len(body)))
