@@ -21,7 +21,7 @@ jobs:
     timeout-minutes: 4
     env:
       CF_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-      CF_ZONE: ${{ vars.CLOUDFLARE_ZONE_ID }}
+      CF_ZONE: ${{ vars.CLOUDFLARE_ZONE_ID || '75d5ab71f3abf98bc88817c0b383b566' }}
       ACTIVE: ${{ vars.CLOUDFLARE_FALLBACK_ACTIVE }}
       DRY_RUN: ${{ github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.dry_run) }}
     steps:
@@ -112,7 +112,7 @@ jobs:
           if not TOKEN or not re.fullmatch(r'[a-fA-F0-9]{32}', ZONE):
               print('Configuration incomplete; no Cloudflare write attempted.')
               print('Health only - public, worker:', pair(), 'English:', probe(TARGET, gallery=False))
-              raise SystemExit(0)
+              raise SystemExit('Missing API configuration; automatic switching is not available.')
 
           _, rule = current()
           print('Validated exact emergency rule; enabled:', rule['enabled'], 'dry run:', DRY)
