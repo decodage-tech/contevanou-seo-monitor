@@ -36,7 +36,9 @@ jobs:
           WORKER = 'https://holy-moon-37da.decodage.workers.dev/'
           TARGET = 'https://en.contevanou.com/'
           RULE = 'Emergency Fallback - CONTÉVANOU'
-          TOKEN = os.environ.get('CF_TOKEN', '')
+          TOKEN = os.environ.get('CF_TOKEN', '').strip()
+          if TOKEN.lower().startswith('bearer '):
+              TOKEN = TOKEN[7:].strip()
           ZONE = os.environ.get('CF_ZONE', '')
           DRY = (os.environ.get('ACTIVE', '').lower() != 'true' or
                  os.environ.get('DRY_RUN', '').lower() == 'true')
@@ -56,7 +58,12 @@ jobs:
                   with opener.open(req, timeout=12) as response:
                       result = json.load(response)
               except urllib.error.HTTPError as exc:
-                  raise SystemExit('Cloudflare API HTTP ' + str(exc.code))
+                  try:
+                      errors = json.load(exc).get('errors', [])
+                      codes = [e.get('code') for e in errors if isinstance(e.get('code'), int)]
+                  except (ValueError, TypeError, AttributeError):
+                      codes = []
+                  raise SystemExit('Cloudflare API HTTP ' + str(exc.code) + '; error codes: ' + str(codes))
               if not result.get('success'):
                   raise SystemExit('Cloudflare API rejected request; inspect configuration.')
               return result['result']
@@ -114,6 +121,7 @@ jobs:
               print('Health only - public, worker:', pair(), 'English:', probe(TARGET, gallery=False))
               raise SystemExit('Missing API configuration; automatic switching is not available.')
 
+          print('Health check - public, worker:', pair(), 'English:', probe(TARGET, gallery=False))
           _, rule = current()
           print('Validated exact emergency rule; enabled:', rule['enabled'], 'dry run:', DRY)
           if not rule['enabled']:
