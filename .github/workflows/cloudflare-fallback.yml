@@ -1,5 +1,8 @@
 name: CONTÉVANOU emergency fallback
 on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/cloudflare-fallback.yml']
   schedule:
     - cron: '17 * * * *'
   workflow_dispatch:
@@ -20,7 +23,7 @@ jobs:
       CF_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
       CF_ZONE: ${{ vars.CLOUDFLARE_ZONE_ID }}
       ACTIVE: ${{ vars.CLOUDFLARE_FALLBACK_ACTIVE }}
-      DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run }}
+      DRY_RUN: ${{ github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.dry_run) }}
     steps:
       - name: Guarded health check and emergency redirect
         shell: bash
@@ -37,8 +40,6 @@ jobs:
           ZONE = os.environ.get('CF_ZONE', '')
           DRY = (os.environ.get('ACTIVE', '').lower() != 'true' or
                  os.environ.get('DRY_RUN', '').lower() == 'true')
-          if not TOKEN or not re.fullmatch(r'[a-fA-F0-9]{32}', ZONE):
-              raise SystemExit('Missing secret or invalid CLOUDFLARE_ZONE_ID.')
           API = 'https://api.cloudflare.com/client/v4/zones/' + ZONE
           PHASE = '/rulesets/phases/http_request_dynamic_redirect/entrypoint'
 
@@ -107,6 +108,11 @@ jobs:
           def pair():
               with ThreadPoolExecutor(max_workers=2) as pool:
                   return tuple(pool.map(probe, (VISIT, WORKER)))
+
+          if not TOKEN or not re.fullmatch(r'[a-fA-F0-9]{32}', ZONE):
+              print('Configuration incomplete; no Cloudflare write attempted.')
+              print('Health only - public, worker:', pair(), 'English:', probe(TARGET, gallery=False))
+              raise SystemExit(0)
 
           _, rule = current()
           print('Validated exact emergency rule; enabled:', rule['enabled'], 'dry run:', DRY)
