@@ -1,0 +1,143 @@
+name: CONTÉVANOU emergency fallback
+on:
+  schedule:
+    - cron: '17 * * * *'
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: 'Check only (do not change Cloudflare)'
+        type: boolean
+        default: true
+permissions: {}
+concurrency:
+  group: contevanou-emergency-fallback
+  cancel-in-progress: false
+jobs:
+  monitor:
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    env:
+      CF_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CF_ZONE: ${{ vars.CLOUDFLARE_ZONE_ID }}
+      ACTIVE: ${{ vars.CLOUDFLARE_FALLBACK_ACTIVE }}
+      DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run }}
+    steps:
+      - name: Guarded health check and emergency redirect
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import json, os, re, time, urllib.request, urllib.error
+          from concurrent.futures import ThreadPoolExecutor
+
+          VISIT = 'https://visit.contevanou.com/'
+          WORKER = 'https://holy-moon-37da.decodage.workers.dev/'
+          TARGET = 'https://en.contevanou.com/'
+          RULE = 'Emergency Fallback - CONTÉVANOU'
+          TOKEN = os.environ.get('CF_TOKEN', '')
+          ZONE = os.environ.get('CF_ZONE', '')
+          DRY = (os.environ.get('ACTIVE', '').lower() != 'true' or
+                 os.environ.get('DRY_RUN', '').lower() == 'true')
+          if not TOKEN or not re.fullmatch(r'[a-fA-F0-9]{32}', ZONE):
+              raise SystemExit('Missing secret or invalid CLOUDFLARE_ZONE_ID.')
+          API = 'https://api.cloudflare.com/client/v4/zones/' + ZONE
+          PHASE = '/rulesets/phases/http_request_dynamic_redirect/entrypoint'
+
+          class NoRedirect(urllib.request.HTTPRedirectHandler):
+              def redirect_request(self, req, fp, code, msg, headers, newurl):
+                  return None
+          opener = urllib.request.build_opener(NoRedirect)
+
+          def api(path, method='GET', payload=None):
+              data = json.dumps(payload).encode() if payload is not None else None
+              req = urllib.request.Request(API + path, data=data, method=method,
+                  headers={'Authorization': 'Bearer ' + TOKEN, 'Content-Type': 'application/json'})
+              try:
+                  with opener.open(req, timeout=12) as response:
+                      result = json.load(response)
+              except urllib.error.HTTPError as exc:
+                  raise SystemExit('Cloudflare API HTTP ' + str(exc.code))
+              if not result.get('success'):
+                  raise SystemExit('Cloudflare API rejected request; inspect configuration.')
+              return result['result']
+
+          def current():
+              rs = api(PHASE)
+              matches = [r for r in rs.get('rules', []) if r.get('description') == RULE]
+              if len(matches) != 1:
+                  raise SystemExit('Expected exactly one named emergency rule; no change.')
+              r = matches[0]
+              expr = re.sub(r'\s+', '', r.get('expression', ''))
+              d = r.get('action_parameters', {}).get('from_value', {})
+              if (expr not in ['(http.hosteq"visit.contevanou.com")', 'http.hosteq"visit.contevanou.com"']
+                  or r.get('action') != 'redirect'
+                  or d.get('target_url', {}).get('value') != TARGET
+                  or d.get('status_code') != 302
+                  or d.get('preserve_query_string') is not True
+                  or not isinstance(r.get('enabled'), bool)):
+                  raise SystemExit('Emergency rule differs from expected configuration; no change.')
+              return rs, r
+
+          def set_enabled(value, expected):
+              rs, r = current()
+              if r['enabled'] != expected:
+                  raise SystemExit('Rule changed concurrently; no change.')
+              if DRY:
+                  print('DRY RUN: would set emergency redirect to', value)
+                  return
+              body = {k: r[k] for k in ('action', 'expression', 'description', 'action_parameters', 'ref') if k in r}
+              body['enabled'] = value
+              api('/rulesets/' + rs['id'] + '/rules/' + r['id'], 'PATCH', body)
+              _, updated = current()
+              if updated['enabled'] != value:
+                  raise SystemExit('Redirect update not verified.')
+              print('Emergency redirect enabled:', value)
+
+          def probe(url, gallery=True):
+              try:
+                  req = urllib.request.Request(url, headers={'User-Agent': 'ContevanouHealthMonitor/1.0', 'Cache-Control': 'no-cache'})
+                  with opener.open(req, timeout=8) as response:
+                      body = response.read(750000).decode('utf-8', 'replace')
+                      marker = 'Independent Watch Boutique' in body and 'Where Time' in body
+                      return 'healthy' if response.status == 200 and (not gallery or marker) else 'unexpected'
+              except urllib.error.HTTPError as exc:
+                  return 'unavailable' if exc.code == 429 or 500 <= exc.code <= 599 else 'unexpected'
+              except (urllib.error.URLError, TimeoutError, OSError):
+                  return 'unavailable'
+
+          def pair():
+              with ThreadPoolExecutor(max_workers=2) as pool:
+                  return tuple(pool.map(probe, (VISIT, WORKER)))
+
+          _, rule = current()
+          print('Validated exact emergency rule; enabled:', rule['enabled'], 'dry run:', DRY)
+          if not rule['enabled']:
+              for n in range(3):
+                  visit, worker = pair()
+                  print('Probe', n+1, 'public:', visit, 'worker:', worker)
+                  if visit != 'unavailable' or worker != 'unavailable':
+                      print('No confirmed simultaneous outage; keep redirect off.')
+                      raise SystemExit(0)
+                  if n < 2:
+                      time.sleep(8)
+              if probe(TARGET, gallery=False) != 'healthy':
+                  raise SystemExit('English destination not healthy; no change.')
+              set_enabled(True, False)
+          else:
+              for n in range(3):
+                  worker = probe(WORKER)
+                  print('Recovery probe', n+1, worker)
+                  if worker != 'healthy':
+                      print('Keep redirect active.')
+                      raise SystemExit(0)
+                  if n < 2:
+                      time.sleep(8)
+              set_enabled(False, True)
+              if not DRY:
+                  time.sleep(12)
+                  if probe(VISIT) != 'healthy':
+                      time.sleep(10)
+                      if probe(VISIT) != 'healthy':
+                          if probe(TARGET, gallery=False) == 'healthy':
+                              set_enabled(True, False)
+                          raise SystemExit('Public recovery unconfirmed; inspect rule state.')
+          PY
