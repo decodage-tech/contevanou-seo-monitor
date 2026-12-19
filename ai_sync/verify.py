@@ -108,33 +108,57 @@ def mcp(endpoint, number, question, lang):
         raise ValueError("empty answer")
     return unicodedata.normalize("NFKC",answer)
 
-def ask(endpoint,lang):
+def review_answer(s,lang,patterns):
+    missing=[n for n,p in enumerate(patterns,1) if not re.search(p,s,re.I)]
+    if (lang=="ja") != bool(re.search("[ぁ-んァ-ン]",s)):
+        missing.append("language")
+    if re.search(r"not an authori[zs]ed|do not (offer|provide|sell)|not a prestige|試着できません|正規販売店では|取り扱っておりません",s,re.I):
+        missing.append("negative")
+    return missing
+
+def check_sources(s,lang,topics):
+    rows=[unicodedata.normalize("NFKC",r) for r in s.split("\n### ")[1:]]
+    rows=[r for r in rows if bool(re.search("[ぁ-んァ-ン一-龥]",r.splitlines()[0]))==(lang=="ja")]
+    supported=True
+    for name,_,_,patterns in topics:
+        count=sum(all(re.search(p,r,re.I) for p in patterns) for r in rows)
+        print("CONSISTENCY",lang,name,"supporting FAQ",count)
+        supported &= count>0
+    return supported
+
+def ask(endpoint,lang,topics=QUESTIONS):
     mcp(endpoint,1,None,lang)
     print("CHECK",lang,"tools/list HTTP 200 ask_business")
-    got=passed=0
-    for i,(topic,ja,en,patterns) in enumerate(QUESTIONS,2):
+    got=passed=recovered=0
+    for i,(topic,ja,en,patterns) in enumerate(topics,2):
         time.sleep(2)
         try:
-            s=mcp(endpoint,i,ja if lang=="ja" else en,lang)
-            got+=1
-            missing=[n for n,p in enumerate(patterns,1) if not re.search(p,s,re.I)]
-            if (lang=="ja") != bool(re.search("[ぁ-んァ-ン]",s)):
-                missing.append("language")
-            if re.search(r"not an authori[zs]ed|do not (offer|provide|sell)|not a prestige|試着できません|正規販売店では|取り扱っておりません",s,re.I):
-                missing.append("negative")
-            passed+=not missing
-            # Public repository. Print evidence labels, never the free-form response.
-            print("ASK",lang,topic,"200",len(s),sha(s.encode())[:16],"review",missing,flush=True)
+            for attempt in range(2):
+                if attempt:
+                    time.sleep(10)
+                s=mcp(endpoint,i+100*attempt,ja if lang=="ja" else en,lang)
+                if not attempt:
+                    got+=1
+                missing=review_answer(s,lang,patterns)
+                # Never publish a raw answer. Record both first-pass and retry evidence.
+                print("ASK" if not attempt else "ASK_RECHECK",lang,topic,"200",len(s),
+                      sha(s.encode())[:16],"review",missing,flush=True)
+                if not missing:
+                    passed+=1
+                    recovered+=attempt
+                    break
+                print("::warning::Ask answer missing expected information for "+lang+" "+topic)
         except urllib.error.HTTPError as e:
             print("ASK",lang,topic,"HTTP",e.code)
             if e.code in (401,403,429):
                 break
         except Exception as e:
             print("ASK",lang,topic,type(e).__name__)
-    print("SUMMARY",lang,"responses",got,"matched",passed,"of",len(QUESTIONS))
-    return got==len(QUESTIONS)
+    print("SUMMARY",lang,"responses",got,"matched",passed,"of",len(topics),"after retry",recovered)
+    return got==passed==len(topics)
 
-def verify(expected=None, questions=False, strict=False):
+def verify(expected=None, questions=False, strict=False, booking=False):
+    topics=QUESTIONS[-1:] if booking else QUESTIONS
     ok=True
     endpoints={}
     for lang,host in zip(("ja","en"),DOMAINS):
@@ -156,6 +180,8 @@ def verify(expected=None, questions=False, strict=False):
                             flags.append(key)
                     if not match:
                         flags.append("type")
+                    if questions and strict and path=="/llms-full.txt":
+                        valid &= check_sources(s,lang,topics)
                     if expected or strict:
                         valid &= not flags and bool(headers.get("ETag") or cache) and "utf-8" in ct
                     if expected:
@@ -177,7 +203,7 @@ def verify(expected=None, questions=False, strict=False):
     if questions:
         for lang,endpoint in endpoints.items():
             try:
-                ok &= ask(endpoint,lang)
+                ok &= ask(endpoint,lang,topics)
             except Exception as e:
                 print("ASK",lang,"tools/list failed",type(e).__name__)
                 ok=False
@@ -187,5 +213,6 @@ if __name__=="__main__":
     p=argparse.ArgumentParser()
     p.add_argument("--ask",action="store_true")
     p.add_argument("--strict",action="store_true")
+    p.add_argument("--booking",action="store_true")
     a=p.parse_args()
-    sys.exit(0 if verify(questions=a.ask,strict=a.strict) else 1)
+    sys.exit(0 if verify(questions=a.ask or a.booking,strict=a.strict,booking=a.booking) else 1)

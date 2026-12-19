@@ -56,6 +56,9 @@ jobs:
         env:
           CF_AI: ${{ secrets.CONTEVANOU_AI_CF_TOKEN }}
         run: python3 ai_sync/release.py audit
+      - name: Check the booking link in both languages after code changes
+        if: github.event_name == 'push'
+        run: python3 ai_sync/verify.py --strict --booking
       - name: Verify live Shopify Ask responses in Japanese and English
         if: github.event_name == 'workflow_dispatch'
         run: python3 ai_sync/verify.py --strict --ask

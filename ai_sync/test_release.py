@@ -8,7 +8,7 @@ from build import build, scrub, safe_url, prepare, fetch_facts
 from cloud import Abort, as_json
 from monitor import match
 from release import promote, parse_manifest
-from verify import DOMAINS, SHOP, UA
+from verify import DOMAINS, SHOP, UA, ask, QUESTIONS
 
 def row(i):
     return dict(published="true",category=None,source="manual",
@@ -65,6 +65,11 @@ class Checks(TestCase):
         self.assertEqual(match("ChatGPT-User/1.0","192.0.2.1",nets)[1],"match")
         self.assertEqual(match("ChatGPT-User/1.0","198.51.100.1",nets)[1],"mismatch")
         self.assertEqual(match("Claude-SearchBot","192.0.2.1",nets)[1],"unverified")
+    def test_incomplete_answer_is_not_success(self):
+        for answers,valid in [(("Sorry","Sorry"),False),
+                (("Sorry","Book a visit https://en.contevanou.com/pages/visit-reservation"),True)]:
+            with patch("verify.time.sleep"),patch("verify.mcp",side_effect=[None,*answers]):
+                self.assertEqual(ask("","en",QUESTIONS[-1:]),valid)
     def test_release(self):
         c=Memory()
         a,files,_=snapshot(600)
