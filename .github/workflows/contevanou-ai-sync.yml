@@ -20,7 +20,7 @@ jobs:
           persist-credentials: false
       - name: Protect existing Worker routes
         run: node ai_sync/worker-test.mjs
-      - name: Validate and stage the initial Shopify snapshot
+      - name: Read verified crawler traffic without recording personal information
         env:
           CF_AI: ${{ secrets.CONTEVANOU_AI_CF_TOKEN }}
-        run: python3 ai_sync/bootstrap.py
+        run: python3 ai_sync/monitor.py
