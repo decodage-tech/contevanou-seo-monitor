@@ -24,22 +24,38 @@ jobs:
         run: node ai_sync/worker-test.mjs
       - name: Test validation, no-change and rollback cases
         run: python3 ai_sync/test_release.py > "$RUNNER_TEMP/ai-offline.log"
-      - name: Verify or synchronize the six public documents
+      - name: Select source without sharing credentials
+        id: source
+        env:
+          DIRECT: ${{ secrets.CONTEVANOU_AI_SHOPIFY_CLIENT_ID != '' && secrets.CONTEVANOU_AI_SHOPIFY_CLIENT_SECRET != '' }}
+        run: echo "direct=$DIRECT" >> "$GITHUB_OUTPUT"
+      - name: Read only the encrypted collection from the input branch
+        if: steps.source.outputs.direct != 'true'
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: refs/heads/ai-kb-input
+          path: received
+          persist-credentials: false
+          sparse-checkout: /source/latest.json
+          sparse-checkout-cone-mode: false
+      - name: Release twice-read Shopify data using the connected collector
+        if: steps.source.outputs.direct != 'true'
+        env:
+          CF_AI: ${{ secrets.CONTEVANOU_AI_CF_TOKEN }}
+          INPUT_KEY: ${{ secrets.CONTEVANOU_AI_INPUT_KEY }}
+        run: python3 ai_sync/release.py prepared
+      - name: Release directly from the store with read_metaobjects
+        if: steps.source.outputs.direct == 'true'
         env:
           CF_AI: ${{ secrets.CONTEVANOU_AI_CF_TOKEN }}
           SHOP_ID: ${{ secrets.CONTEVANOU_AI_SHOPIFY_CLIENT_ID }}
           SHOP_SECRET: ${{ secrets.CONTEVANOU_AI_SHOPIFY_CLIENT_SECRET }}
-        run: |
-          if [ -n "$SHOP_ID" ] && [ -n "$SHOP_SECRET" ]; then
-            python3 ai_sync/release.py sync
-          else
-            echo '::warning::Shopify authorization pending. Only auditing the last verified release.'
-            python3 ai_sync/release.py audit
-            if [ "$GITHUB_EVENT_NAME" = schedule ]; then
-              echo '::error::Shopify reader unavailable. No update was published.'
-              exit 1
-            fi
-          fi
+        run: python3 ai_sync/release.py sync
+      - name: Verify existing publication on source failure
+        if: failure()
+        env:
+          CF_AI: ${{ secrets.CONTEVANOU_AI_CF_TOKEN }}
+        run: python3 ai_sync/release.py audit
       - name: Verify live Shopify Ask responses in Japanese and English
         if: github.event_name == 'workflow_dispatch'
         run: python3 ai_sync/verify.py --strict --ask

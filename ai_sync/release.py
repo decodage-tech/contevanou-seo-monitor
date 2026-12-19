@@ -91,14 +91,22 @@ def audit(c):
     check(check_http(now),"published files do not match KV")
     return now
 
-def sync(c):
+def sync(c,prepared=False):
     old=c.read("ai:current")
     parse_manifest(old)
-    key=token()
+    if prepared:
+        from transport import read_packet,unpack
+        import os
+        packet=read_packet("received/source/latest.json")
+        rows=unpack(packet,os.environ.pop("INPUT_KEY"))
+    else:
+        key=token()
+        rows=fetch_facts(key)
     discovery=origin_info()
-    m,files,urls=build(fetch_facts(key),discovery)
+    m,files,urls=build(rows,discovery)
     validate(m,urls)
-    check(build(fetch_facts(key),discovery)[0]==m,"source changed during sync")
+    if not prepared:
+        check(build(fetch_facts(key),discovery)[0]==m,"source changed during sync")
     changed=promote(c,m,files,old)
     if not changed:
         check(check_http(m),"live content drift")
@@ -109,10 +117,12 @@ if __name__=="__main__":
         c=Cloud()
         if sys.argv[1:]==["audit"]:
             audit(c)
+        elif sys.argv[1:]==["prepared"]:
+            sync(c,True)
         elif sys.argv[1:]==["sync"]:
             sync(c)
         else:
-            raise Abort("choose audit or sync")
+            raise Abort("choose audit, prepared or sync")
     except Abort as exc:
         raise SystemExit("BLOCK "+str(exc))
     except Exception as exc:
