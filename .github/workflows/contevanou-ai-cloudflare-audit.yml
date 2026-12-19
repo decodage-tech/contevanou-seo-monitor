@@ -1,0 +1,68 @@
+name: CONTÉVANOU AI Cloudflare route audit
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/contevanou-ai-cloudflare-audit.yml'
+  workflow_dispatch:
+permissions: {}
+jobs:
+  read-only-audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    env:
+      CF_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CF_ZONE: ${{ vars.CLOUDFLARE_ZONE_ID || '75d5ab71f3abf98bc88817c0b383b566' }}
+    steps:
+      - name: Inspect exact routes and AI Worker permissions without exposing credentials
+        run: |
+          python3 - <<'PY'
+          import os, json, urllib.request, urllib.error, re, hashlib
+          token=os.environ.get("CF_TOKEN","").strip().strip(chr(34)+chr(39))
+          if token.lower().startswith("bearer "): token=token[7:].strip()
+          account="5b264821870004df33f4ab19b42e55fa"
+          zone=os.environ.get("CF_ZONE","")
+          if not token or not re.fullmatch(r"[0-9a-fA-F]{32}",zone): raise SystemExit("Missing Cloudflare credentials or zone ID. No changes.")
+          base="https://api.cloudflare.com/client/v4"
+          def get(path, raw=False):
+              req=urllib.request.Request(base+path,headers={"Authorization":"Bearer "+token,"Accept":"*/*"})
+              try:
+                  with urllib.request.urlopen(req,timeout=15) as resp:
+                      b=resp.read(4000001)
+                      if len(b)>4000000: return None,{"http":resp.status,"oversize":True}
+                      if raw: return b,{"http":resp.status}
+                      d=json.loads(b)
+                      return d.get("result"),{"http":resp.status,"success":d.get("success")}
+              except urllib.error.HTTPError as e:
+                  try: codes=[i.get("code") for i in json.loads(e.read(65536)).get("errors",[])]
+                  except Exception: codes=[]
+                  return None,{"http":e.code,"error_codes":codes}
+              except Exception as e: return None,{"error_type":type(e).__name__}
+          z,st=get("/zones/"+zone)
+          print("Zone read",json.dumps(st))
+          if z and (z.get("name")!="contevanou.com" or z.get("account",{}).get("id")!=account): raise SystemExit("Zone/account mismatch")
+          routes,st=get("/zones/"+zone+"/workers/routes")
+          print("Routes read",json.dumps(st))
+          if isinstance(routes,list):
+              print("AI/storefront candidate routes",json.dumps([{"pattern":x.get("pattern"),"script":x.get("script")} for x in routes if any(s in str(x.get("pattern","")) for s in ("contevanou.com","agents.md","llms"))],ensure_ascii=False))
+          prefix="/accounts/"+account
+          scripts,st=get(prefix+"/workers/scripts")
+          print("Workers list",json.dumps(st))
+          if isinstance(scripts,list): print("Target Worker present",any(x.get("id")=="contevanou-markdown" for x in scripts))
+          worker=prefix+"/workers/scripts/contevanou-markdown"
+          data,st=get(worker+"/content/v2",raw=True)
+          print("Target Worker source read",json.dumps(st))
+          if data and st.get("http")==200:
+              print("Source size and sha256",len(data),hashlib.sha256(data).hexdigest())
+              print("Source markers",json.dumps({k:(k.encode() in data) for k in ["agents.md","llms.txt","llms-full.txt","CV_AI_KV","serveAI","OAI-SearchBot"]}))
+          settings,st=get(worker+"/settings")
+          print("Worker settings read",json.dumps(st))
+          if isinstance(settings,dict):
+              print("AI KV binding",any(b.get("name")=="CV_AI_KV" and b.get("type")=="kv_namespace" for b in settings.get("bindings",[])))
+              o=settings.get("observability") or {}
+              print("Observability enabled",o.get("enabled"),"logs enabled",(o.get("logs") or {}).get("enabled"))
+          ns,st=get(prefix+"/storage/kv/namespaces?per_page=100")
+          print("KV namespace list",json.dumps(st))
+          if isinstance(ns,list): print("Dedicated AI KV present",any("contevanou-ai" in str(x.get("title","")).lower() or x.get("title")=="CV_AI_KV" for x in ns))
+          print("Read-only audit complete. No Cloudflare mutations performed.")
+          PY
