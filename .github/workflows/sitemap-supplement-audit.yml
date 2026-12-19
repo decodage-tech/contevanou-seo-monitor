@@ -145,8 +145,10 @@ jobs:
               except Exception as e: return u,'unverified: '+type(e).__name__
           results={}
           for u in missing:
-              results[u]=verify(u)
-              if results[u] in ('unverified HTTP 401','unverified HTTP 403'):
+              checked_url,status=verify(u)
+              if checked_url!=u or not isinstance(status,str): raise ValueError('Invalid verification result')
+              results[u]=status
+              if status in ('unverified HTTP 401','unverified HTTP 403','unverified HTTP 429'):
                   print('Access restricted; stopping additional requests.',flush=True)
                   for v in missing:
                       if v not in results: results[v]='unverified: access restricted'
