@@ -1,0 +1,109 @@
+name: CONTÉVANOU AI external probe
+on:
+  push:
+    paths:
+      - '.github/workflows/contevanou-ai-probe.yml'
+  workflow_dispatch:
+  schedule:
+    - cron: '17 22 * * *'
+permissions:
+  contents: read
+concurrency:
+  group: contevanou-ai-external-probe
+  cancel-in-progress: false
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - name: Verify public files and UCP
+        env:
+          EVENT: ${{ github.event_name }}
+        run: |
+          python3 - <<'PY'
+          import json, hashlib, urllib.request, urllib.error, urllib.parse, os, datetime
+          hosts = ["www.contevanou.com", "en.contevanou.com"]
+          paths = ["/agents.md", "/llms.txt", "/llms-full.txt"]
+          allowed = set(hosts + ["7e7d24-a8.myshopify.com"])
+          profile = "https://shopify.dev/ucp/agent-profiles/examples/draft/ask.json"
+          report = {"utc": datetime.datetime.now(datetime.timezone.utc).isoformat(), "http": [], "ucp": [], "ask": []}
+          def req(url, payload=None):
+              headers = {"User-Agent": "CONTEVANOU-AI-Verification/1.0", "Accept": "application/json, text/event-stream" if payload is not None else "*/*"}
+              if payload is not None:
+                  headers["Content-Type"] = "application/json"
+              r = urllib.request.Request(url, data=None if payload is None else json.dumps(payload).encode(), headers=headers)
+              try:
+                  with urllib.request.urlopen(r, timeout=30) as s:
+                      return s.status, s.geturl(), s.headers, s.read(2000001)
+              except urllib.error.HTTPError as e:
+                  return e.code, e.geturl(), e.headers, e.read(2000001)
+          def parse(body):
+              s=body.decode("utf-8")
+              try: return json.loads(s)
+              except ValueError:
+                  for line in s.splitlines():
+                      if line.startswith("data:"):
+                          try:
+                              obj=json.loads(line[5:].strip())
+                              if "result" in obj or "error" in obj: return obj
+                          except ValueError: pass
+                  raise
+          for host in hosts:
+              for path in paths:
+                  url = "https://" + host + path
+                  item = {"url": url}
+                  try:
+                      status, final, headers, body=req(url)
+                      txt=body.decode("utf-8",errors="replace")
+                      ct=headers.get("Content-Type","")
+                      item.update(status=status, final=final, content_type=ct, bytes=len(body), etag=headers.get("ETag"), sha256=hashlib.sha256(body).hexdigest(), store="CONTÉVANOU" in txt or "コントワーヌ" in txt, access="Sangubashi" in txt or "参宮橋" in txt, literal_liquid="{{ agents." in txt, html="text/html" in ct.lower())
+                      item["pass"]=status==200 and urllib.parse.urlsplit(final).hostname in allowed and not item["html"] and not item["literal_liquid"] and item["store"] and item["access"] and len(body)<2000001
+                  except Exception as e: item.update(error=str(e), **{"pass":False})
+                  report["http"].append(item)
+              u={"host":host}
+              try:
+                  status, final, headers, body=req("https://"+host+"/.well-known/ucp")
+                  data=parse(body)["ucp"]
+                  cap="dev.ucp.common.ask" in data.get("capabilities",{})
+                  endpoint=next(x["endpoint"] for x in data["services"]["dev.ucp.common"] if x["transport"]=="mcp")
+                  u.update(status=status,version=data.get("version"),ask_capability=cap,endpoint=endpoint)
+                  ep=urllib.parse.urlsplit(endpoint)
+                  u["pass"]=status==200 and cap and ep.scheme=="https" and ep.hostname in allowed and ep.path=="/api/ucp/mcp"
+                  if u["pass"] and os.environ.get("EVENT")!="schedule":
+                      lang="ja" if host==hosts[0] else "en"
+                      a={"host":host,"language":lang}
+                      try:
+                          meta={"ucp-agent":{"profile":profile}}
+                          st,_,_,raw=req(endpoint,{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{"arguments":{"meta":meta}}})
+                          listed=parse(raw)
+                          available=any(x.get("name")=="ask_business" for x in listed.get("result",{}).get("tools",[]))
+                          a.update(list_status=st,ask_business=available,list_error=listed.get("error"))
+                          if available:
+                              question="コントワーヌの店舗住所と、初台駅・参宮橋駅・新宿駅からの徒歩時間を教えてください。" if lang=="ja" else "What is the boutique address and approximate walking time from Hatsudai, Sangubashi and Shinjuku stations?"
+                              st,_,_,raw=req(endpoint,{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"ask_business","arguments":{"meta":meta,"ask":{"query":question,"context":{"language":lang}}}}})
+                              response=parse(raw)
+                              answer=response.get("result",{}).get("structuredContent",{}).get("answer",{}).get("plain","")
+                              a.update(call_status=st,answer=answer,error=response.get("error"))
+                              a["pass"]=st==200 and bool(answer) and not response.get("error") and not response.get("result",{}).get("isError",False)
+                          else: a["pass"]=False
+                      except Exception as e: a.update(error=str(e),**{"pass":False})
+                      report["ask"].append(a)
+              except Exception as e: u.update(error=str(e),**{"pass":False})
+              report["ucp"].append(u)
+          report["note"]="Read-only requests. Not OAI-SearchBot traffic. Shopify's example agent profile is used only for push/manual tests; scheduled runs check discovery and HTTP only."
+          with open("ai-probe.json","w",encoding="utf-8") as f: json.dump(report,f,ensure_ascii=False,indent=2)
+          print(json.dumps(report,ensure_ascii=False,indent=2))
+          with open(os.environ["GITHUB_STEP_SUMMARY"],"a",encoding="utf-8") as f:
+              f.write("## CONTÉVANOU external verification\n\n")
+              for key in ("http","ucp","ask"):
+                  for item in report[key]:
+                      f.write("- "+key+" "+str(item.get("url",item.get("host")))+": "+str(item.get("pass",False))+"\n")
+          if not all(i.get("pass",False) for k in ("http","ucp","ask") for i in report[k]): raise SystemExit(1)
+          PY
+      - name: Save verification report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: contevanou-ai-probe
+          path: ai-probe.json
+          retention-days: 14
