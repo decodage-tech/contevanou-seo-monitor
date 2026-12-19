@@ -52,7 +52,7 @@ def events(c,start,end):
         data=c.call("observability",c.root+"/workers/observability/telemetry/query",as_json(body),"POST",quiet=True)
         batch=data["events"]["events"]
         if len(batch)>=200 or data["events"].get("count",len(batch))>len(batch):
-            check(depth<9 and finish-begin>1000,"log coverage incomplete")
+            check(depth<16 and finish-begin>1000,"log coverage incomplete")
             mid=(begin+finish)//2
             yield from query(begin,mid,depth+1)
             yield from query(mid,finish,depth+1)
@@ -122,7 +122,7 @@ def run():
                     samples[k]=max(at,samples.get(k,at))
             complete=True
         except Exception as exc:
-            print("WARNING",source.__name__,"not fully available",type(exc).__name__)
+            print("WARNING",source.__name__,"not fully available",str(exc) if isinstance(exc,Abort) else type(exc).__name__)
         if source==events:
             observed=complete
         else:

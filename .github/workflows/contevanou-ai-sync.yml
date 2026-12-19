@@ -3,6 +3,8 @@ on:
   push:
     branches: [main]
     paths: ['.github/workflows/contevanou-ai-sync.yml', 'ai_sync/**']
+  schedule:
+    - cron: '17 22 * * *' # 07:17 Asia/Tokyo
   workflow_dispatch:
 permissions:
   contents: read
@@ -20,7 +22,23 @@ jobs:
           persist-credentials: false
       - name: Protect existing Worker routes
         run: node ai_sync/worker-test.mjs
+      - name: Verify or synchronize the six public documents
+        env:
+          CF_AI: ${{ secrets.CONTEVANOU_AI_CF_TOKEN }}
+          SHOP_ID: ${{ secrets.CONTEVANOU_AI_SHOPIFY_CLIENT_ID }}
+          SHOP_SECRET: ${{ secrets.CONTEVANOU_AI_SHOPIFY_CLIENT_SECRET }}
+        run: |
+          if [ -n "$SHOP_ID" ] && [ -n "$SHOP_SECRET" ]; then
+            python3 ai_sync/release.py sync
+          else
+            echo '::warning::Shopify authorization pending. Only auditing the last verified release.'
+            python3 ai_sync/release.py audit
+          fi
+      - name: Verify live Shopify Ask responses in Japanese and English
+        if: github.event_name != 'schedule'
+        run: python3 ai_sync/verify.py --strict --ask
       - name: Read verified crawler traffic without recording personal information
+        if: always() && !cancelled()
         env:
           CF_AI: ${{ secrets.CONTEVANOU_AI_CF_TOKEN }}
         run: python3 ai_sync/monitor.py
