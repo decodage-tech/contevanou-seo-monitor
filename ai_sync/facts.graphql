@@ -1,0 +1,6 @@
+query Facts($cursor: String) {
+ metaobjects(type:"shopify--knowledge-base-fact",first:75,after:$cursor) {
+  pageInfo{hasNextPage endCursor}
+  nodes { published:field(key:"published"){value} category:field(key:"category"){value} source:field(key:"source"){value} title:field(key:"title"){value} answer:field(key:"value_string"){value} refs:field(key:"references"){value} }
+ }
+}

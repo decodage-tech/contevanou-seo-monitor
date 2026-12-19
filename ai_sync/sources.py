@@ -10,9 +10,9 @@ from verify import DOMAINS, MAP, UCP, discover, request, sha
 NETWORKS={
     "OAI-SearchBot":"https://openai.com/searchbot.json",
     "ChatGPT-User":"https://openai.com/chatgpt-user.json",
-    "Googlebot":"https://developers.google.com/static/search/apis/ipranges/googlebot.json",
+    "Googlebot":"https://developers.google.com/static/crawling/ipranges/common-crawlers.json",
     "bingbot":"https://www.bing.com/toolbox/bingbot.json",
-    "PerplexityBot":"https://www.perplexity.com/perplexitybot.json",
+    "PerplexityBot":"https://www.perplexity.ai/perplexitybot.json",
 }
 
 def ranges(name):
@@ -94,22 +94,3 @@ def check_map():
             url.path.startswith("/maps")):
         raise ValueError("map destination not verified")
 
-if __name__=="__main__":
-    # Inspection only. These are public provider CIDRs. Client IPs are never exported.
-    for name in NETWORKS:
-        try:
-            nets=ranges(name)
-            for i in range(0,len(nets),35):
-                print("NETWORK",name," ".join(nets[i:i+35]))
-        except Exception as exc:
-            print("WARNING",name,"range lookup",type(exc).__name__)
-    print("DISCOVERY",json.dumps(origin_info()))
-    try:
-        check_map()
-    except ValueError:
-        print("WARNING map needs review")
-    urls=catalog()
-    # Only fingerprints of URLs in public sitemaps leave this check.
-    ids=sorted(sha(u.encode()) for u in urls)
-    for i in range(0,len(ids),30):
-        print("INDEX"," ".join(ids[i:i+30]))
