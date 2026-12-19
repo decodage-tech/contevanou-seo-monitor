@@ -1,0 +1,218 @@
+name: CONTÉVANOU supplemental sitemap
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/sitemap-supplement.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: contevanou-sitemap-supplement
+  cancel-in-progress: false
+jobs:
+  generate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - name: Fetch standard sitemap trees and validate supplemental URLs
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import collections, concurrent.futures, hashlib, json, pathlib, re, urllib.request, urllib.parse, urllib.robotparser, xml.etree.ElementTree as ET
+          from html.parser import HTMLParser
+          HOSTS={'www.contevanou.com','en.contevanou.com'}
+          NS='http://www.sitemaps.org/schemas/sitemap/0.9'
+          Q=lambda x:'{'+NS+'}'+x
+          ROOTS=['https://'+h+'/sitemap.xml' for h in sorted(HOSTS)]
+          LIMIT=50_000_000
+          class NoRedirect(urllib.request.HTTPRedirectHandler):
+              def redirect_request(self,req,fp,code,msg,headers,newurl): return None
+          opener=urllib.request.build_opener(NoRedirect)
+          def public_url(u,query=False):
+              p=urllib.parse.urlsplit(u)
+              return p.scheme=='https' and p.netloc in HOSTS and not p.fragment and (query or not p.query)
+          def get(u):
+              if not public_url(u,True): raise ValueError('Unexpected origin')
+              req=urllib.request.Request(u,headers={'User-Agent':'ContevanouSitemapAudit/1.0','Accept-Encoding':'identity'})
+              with opener.open(req,timeout=15) as r:
+                  if r.status!=200 or r.geturl()!=u: raise ValueError('Not direct HTTP 200')
+                  body=r.read(LIMIT+1)
+                  if len(body)>LIMIT: raise ValueError('Response too large')
+                  return body,r.headers
+          seen=set(); active=set(); standard=set(); duplicates=set(); sources={}
+          def walk(u):
+              if u in active: raise ValueError('Sitemap cycle')
+              if u in seen: return
+              active.add(u)
+              body,_=get(u); root=ET.fromstring(body)
+              if root.tag==Q('sitemapindex'):
+                  children=root.findall(Q('sitemap'))
+                  if not children: raise ValueError('Empty sitemap index')
+                  for el in children:
+                      loc=(el.findtext(Q('loc')) or '').strip()
+                      if not public_url(loc,True): raise ValueError('Invalid child URL')
+                      walk(loc)
+              elif root.tag==Q('urlset'):
+                  for el in root.findall(Q('url')):
+                      loc=(el.findtext(Q('loc')) or '').strip()
+                      if not public_url(loc,True): raise ValueError('Invalid URL in sitemap')
+                      if loc in standard: duplicates.add(loc)
+                      standard.add(loc)
+              else: raise ValueError('Invalid XML root')
+              active.remove(u); seen.add(u)
+              sources[u]={'sha256':hashlib.sha256(body).hexdigest()}
+          for root in ROOTS: walk(root)
+          if not standard: raise SystemExit('Empty standard sitemap set')
+          print('Standard XML files:',len(seen),'unique URLs:',len(standard),'duplicates:',len(duplicates),flush=True)
+          class Head(HTMLParser):
+              def __init__(self): super().__init__(); self.links=[]; self.canon=[]; self.noindex=False
+              def handle_starttag(self,t,a):
+                  a=dict(a)
+                  if t=='a' and a.get('href'): self.links.append(a['href'])
+                  if t=='link' and 'canonical' in (a.get('rel') or '').lower().split(): self.canon.append(a.get('href'))
+                  if t=='meta' and (a.get('name') or '').lower() in ('robots','googlebot') and re.search(r'\b(noindex|none)\b',(a.get('content') or '').lower()): self.noindex=True
+          def category(u):
+              p=urllib.parse.unquote(urllib.parse.urlsplit(u).path).strip('/')
+              s=p.lower()
+              if not p: return 'Landing'
+              if s.startswith('policies/') or re.search(r'refund|returns|shipping|privacy|tax-free|特定商取引|返品|保証|免税|決済|配送|利用規約',s): return 'Policy'
+              if re.search(r'access|reservation|inquiry|contact|アクセス|来店予約|お問い合わせ',s): return 'Access'
+              if re.search(r'repair|overhaul|battery|時計修理|電池交換|オーバーホール',s) or s.startswith(('blogs/oh','blogs/bt-change')): return 'Repair'
+              if s.startswith('products/'): return 'Product'
+              if s.startswith('collections/'): return 'Brand'
+              if s.startswith('blogs/c-museum'): return 'C.Museum'
+              if s.startswith('blogs/products'): return 'Event'
+              if s.startswith('blogs/'): return 'News'
+              if s.startswith('pages/'): return 'Landing'
+              return None
+          def clean(href,base):
+              u=urllib.parse.urljoin(base,href)
+              p=urllib.parse.urlsplit(u)
+              if p.scheme!='https' or p.netloc not in HOSTS or p.query: return None
+              u=urllib.parse.urlunsplit((p.scheme,p.netloc,p.path or '/','',''))
+              if not category(u): return None
+              if re.search(r'/(?:search|cart|account|checkout)(?:/|$)|/pages/[^/]*sitemap|/collections/all$|/pages/avada-',p.path,re.I): return None
+              return u
+          def read_html(u):
+              body,headers=get(u)
+              if 'text/html' not in headers.get('Content-Type','').lower(): raise ValueError('Not HTML')
+              p=Head(); p.feed(body.decode('utf-8','replace'))
+              if re.search(r'\b(noindex|none)\b',','.join(headers.get_all('X-Robots-Tag',[])).lower()): p.noindex=True
+              return p
+          seeds=set()
+          paths=['/','/pages/access','/pages/refund-returns','/pages/shipping','/pages/visit-reservation','/pages/inquiry','/pages/japan-tax-free-watch-jewelry-dealer','/blogs/products','/blogs/c-museum','/blogs/'+urllib.parse.quote('ニュース'),'/blogs/'+urllib.parse.quote('トピックス'),'/blogs/oh','/blogs/bt-change']
+          for host in HOSTS:
+              seeds.update('https://'+host+p for p in paths)
+          # Only public links, no administrative data or guessed unpublished handles.
+          discovery=seeds|set(sorted(u for u in standard if category(u) in ('Access','Repair','Policy','Brand'))[:32])
+          candidates=set(seeds); discovery_errors=[]
+          def discover(u):
+              try: return u,[v for h in read_html(u).links if (v:=clean(h,u))],None
+              except Exception as e: return u,[],type(e).__name__
+          with concurrent.futures.ThreadPoolExecutor(max_workers=5) as pool:
+              for u,links,err in pool.map(discover,sorted(discovery)):
+                  candidates.update(links)
+                  if err: discovery_errors.append({'url':u,'error':err})
+          missing=sorted(candidates-standard)
+          if len(missing)>500: raise SystemExit('Too many supplemental candidates for this bounded run')
+          robots={}
+          for h in HOSTS:
+              body,_=get('https://'+h+'/robots.txt')
+              rp=urllib.robotparser.RobotFileParser();rp.parse(body.decode('utf-8').splitlines());robots[h]=rp
+          def verify(u):
+              try:
+                  if not robots[urllib.parse.urlsplit(u).netloc].can_fetch('Googlebot',u): return u,'robots denied'
+                  p=read_html(u)
+                  if p.noindex or p.canon!=[u]: return u,'noindex or canonical mismatch'
+                  return u,'eligible'
+              except Exception as e: return u,'unverified: '+type(e).__name__
+          with concurrent.futures.ThreadPoolExecutor(max_workers=5) as pool: results=dict(pool.map(verify,missing))
+          selected=sorted(u for u,s in results.items() if s=='eligible')
+          out=pathlib.Path('sitemap-output');out.mkdir()
+          counts=dict(collections.Counter(category(u) for u in selected))
+          report={'status':'NO_SUPPLEMENT_NEEDED_IN_CHECKED_SCOPE' if not selected else 'VALIDATED_DRAFT','standard_files':sources,'standard_unique_urls':len(standard),'standard_duplicates':sorted(duplicates),'discovery_pages':len(discovery),'discovery_errors':discovery_errors,'candidate_count':len(candidates),'supplement_count':len(selected),'categories':counts,'excluded':{u:s for u,s in results.items() if s!='eligible'},'scope':'Public seed and linked pages; not an exhaustive Shopify resource inventory'}
+          if selected:
+              ET.register_namespace('',NS)
+              root=ET.Element(Q('urlset'))
+              for u in selected: ET.SubElement(ET.SubElement(root,Q('url')),Q('loc')).text=u
+              ET.indent(root,space='  ')
+              xml=b'<?xml version="1.0" encoding="UTF-8"?>\n'+ET.tostring(root,encoding='utf-8')+b'\n'
+              locs=[e.text for e in ET.fromstring(xml).findall(Q('url')+'/'+Q('loc'))]
+              if len(xml)>LIMIT or len(locs)>50000 or locs!=selected or len(set(locs))!=len(locs) or set(locs)&standard: raise SystemExit('Output failed validation')
+              (out/'sitemap-supplement.xml').write_bytes(xml)
+              report['sha256']=hashlib.sha256(xml).hexdigest()
+              print(xml.decode(),flush=True)
+          (out/'report.json').write_text(json.dumps(report,ensure_ascii=False,indent=2))
+          print('RESULT:',json.dumps(report,ensure_ascii=False),flush=True)
+          PY
+      - name: Archive verified public XML and report
+        uses: actions/upload-artifact@v4
+        with:
+          name: contevanou-supplement
+          path: sitemap-output/
+          retention-days: 7
+      - name: Deploy new dedicated Worker only if verified supplemental XML exists
+        shell: bash
+        env:
+          CF_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CF_ZONE: ${{ vars.CLOUDFLARE_ZONE_ID || '75d5ab71f3abf98bc88817c0b383b566' }}
+        run: |
+          python3 - <<'PY'
+          import hashlib,json,os,pathlib,re,time,urllib.request,urllib.parse,urllib.error
+          out=pathlib.Path('sitemap-output')
+          report=json.loads((out/'report.json').read_text())
+          if report['status']!='VALIDATED_DRAFT':
+              print('No verified supplemental URLs in checked scope. No deployment.');raise SystemExit(0)
+          xml=(out/'sitemap-supplement.xml').read_bytes()
+          sha=hashlib.sha256(xml).hexdigest()
+          if sha!=report['sha256'] or report['supplement_count']<1: raise SystemExit('Invalid generation report')
+          token=os.environ.get('CF_TOKEN','').strip().strip(chr(34)+chr(39)).strip()
+          if token.lower().startswith('bearer '): token=token[7:].strip()
+          zone=os.environ.get('CF_ZONE','')
+          account='5b264821870004df33f4ab19b42e55fa'
+          host='sitemaps.contevanou.com';name='contevanou-sitemap-supplement'
+          if not token or not re.fullmatch(r'[0-9a-fA-F]{32}',zone): raise SystemExit('Cloudflare credential unavailable')
+          api_base='https://api.cloudflare.com/client/v4'
+          def api(path,method='GET',payload=None,ctype='application/json'):
+              data=json.dumps(payload).encode() if isinstance(payload,dict) else payload
+              req=urllib.request.Request(api_base+path,data=data,method=method,headers={'Authorization':'Bearer '+token,'Content-Type':ctype})
+              try:
+                  with urllib.request.urlopen(req,timeout=25) as r: result=json.load(r)
+              except urllib.error.HTTPError as e:
+                  try: codes=[x.get('code') for x in json.loads(e.read(65536)).get('errors',[])]
+                  except Exception: codes=[]
+                  raise SystemExit('Cloudflare '+method+' HTTP '+str(e.code)+' codes '+str(codes))
+              if not result.get('success'): raise SystemExit('Cloudflare request rejected')
+              return result['result']
+          a='/accounts/'+account+'/workers'
+          z=api('/zones/'+zone)
+          if z.get('name')!='contevanou.com' or z.get('account',{}).get('id')!=account: raise SystemExit('Zone/account mismatch')
+          # Do not overwrite or take ownership of any existing resource.
+          scripts=api(a+'/scripts');domains=api(a+'/domains?hostname='+host)
+          dns=api('/zones/'+zone+'/dns_records?name='+host)
+          if any(s.get('id')==name for s in scripts) or domains or dns:
+              raise SystemExit('Existing Worker or domain/DNS found. No overwrite; inspect in Cloudflare.')
+          code='const XML='+json.dumps(xml.decode(),ensure_ascii=True)+';\nexport default {async fetch(r){const u=new URL(r.url);if(u.hostname!=='+json.dumps(host)+'||u.pathname!=="/sitemap-supplement.xml")return new Response("Not found",{status:404});if(!["GET","HEAD"].includes(r.method))return new Response("Method not allowed",{status:405});return new Response(r.method==="HEAD"?null:XML,{headers:{"Content-Type":"application/xml; charset=UTF-8","Cache-Control":"public, max-age=300","ETag":"\\"'+sha+'\\""}});}};'
+          boundary='contevanou-sitemap-'+sha[:32]
+          parts=[('metadata',None,'application/json',json.dumps({'main_module':'worker.mjs','compatibility_date':'2025-01-01'})),('worker.mjs','worker.mjs','application/javascript+module',code)]
+          body=b''
+          for field,filename,ctype,value in parts:
+              disp='Content-Disposition: form-data; name="'+field+'"'+('; filename="'+filename+'"' if filename else '')
+              body+=('--'+boundary+'\r\n'+disp+'\r\nContent-Type: '+ctype+'\r\n\r\n'+value+'\r\n').encode()
+          body+=('--'+boundary+'--\r\n').encode()
+          api(a+'/scripts/'+name,'PUT',body,'multipart/form-data; boundary='+boundary)
+          # Recheck DNS immediately before assigning the fresh custom domain.
+          if api(a+'/domains?hostname='+host) or api('/zones/'+zone+'/dns_records?name='+host):
+              raise SystemExit('Domain changed concurrently; dedicated Worker created but not attached')
+          api(a+'/domains','PUT',{'hostname':host,'service':name,'environment':'production','zone_id':zone})
+          url='https://'+host+'/sitemap-supplement.xml'
+          for attempt in range(5):
+              try:
+                  with urllib.request.urlopen(url,timeout=15) as r:
+                      if r.status==200 and r.geturl()==url and 'application/xml' in r.headers.get('Content-Type','') and hashlib.sha256(r.read()).hexdigest()==sha:
+                          print('PUBLIC_XML_VERIFIED',url,'sha256',sha);raise SystemExit(0)
+              except SystemExit: raise
+              except Exception: pass
+              if attempt<4: time.sleep(10)
+          raise SystemExit('Worker/domain created; public XML verification pending. Do not submit to Google yet.')
+          PY
