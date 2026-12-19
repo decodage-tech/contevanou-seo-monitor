@@ -84,7 +84,13 @@ def firewall(c,start,end):
                          as_json({"query":WAF,"variables":variables}),
                          {"Content-Type":"application/json","Authorization":"Bearer "+c.token})
     result=json.loads(body)
-    check(code==200 and not result.get("errors"),"firewall events unavailable")
+    if code!=200 or result.get("errors"):
+        reason=" ".join(str(e.get("message","")) for e in result.get("errors") or [])
+        if re.search("permission|not authori|access denied|forbidden|unauth|does not have access",reason,re.I) or code in (401,403):
+            raise Abort("firewall analytics access unavailable")
+        if re.search("unknown|field|syntax|invalid|argument",reason,re.I):
+            raise Abort("check firewall query schema")
+        raise Abort("firewall analytics unavailable HTTP "+str(code))
     rows=result["data"]["viewer"]["zones"][0]["firewallEventsAdaptive"]
     if len(rows)>=500:
         print("WARNING WAF event sample truncated")

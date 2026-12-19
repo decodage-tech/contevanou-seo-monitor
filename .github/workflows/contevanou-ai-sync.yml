@@ -22,6 +22,8 @@ jobs:
           persist-credentials: false
       - name: Protect existing Worker routes
         run: node ai_sync/worker-test.mjs
+      - name: Test validation, no-change and rollback cases
+        run: python3 ai_sync/test_release.py > "$RUNNER_TEMP/ai-offline.log"
       - name: Verify or synchronize the six public documents
         env:
           CF_AI: ${{ secrets.CONTEVANOU_AI_CF_TOKEN }}
@@ -33,9 +35,13 @@ jobs:
           else
             echo '::warning::Shopify authorization pending. Only auditing the last verified release.'
             python3 ai_sync/release.py audit
+            if [ "$GITHUB_EVENT_NAME" = schedule ]; then
+              echo '::error::Shopify reader unavailable. No update was published.'
+              exit 1
+            fi
           fi
       - name: Verify live Shopify Ask responses in Japanese and English
-        if: github.event_name != 'schedule'
+        if: github.event_name == 'workflow_dispatch'
         run: python3 ai_sync/verify.py --strict --ask
       - name: Read verified crawler traffic without recording personal information
         if: always() && !cancelled()

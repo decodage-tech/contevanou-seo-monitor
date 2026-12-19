@@ -44,6 +44,7 @@ def promote(c,m,files,old,bootstrap=False):
         before=parse_manifest(old)
         check(m["count"]>=.95*before["count"] and m["count"]<=1.20*before["count"],"abnormal count change")
         validate_staged(c,before)
+        check(c.read("ai:current",True)==old,"concurrent release during validation")
         if new==old:
             print("RELEASE unchanged. KV writes 0")
             return False

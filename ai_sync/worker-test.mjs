@@ -21,7 +21,11 @@ map.set("ai:previous",man);
 map.set("ai:current",{...man,files:{[host+path]:"f".repeat(64)}});
 map.set("ai:file:"+"f".repeat(64),Buffer.alloc(3000));
 assert.equal(await (await call({})).text(),bytes.toString());
-assert.equal((await mod.readPublicDocument(new Request(url),env,host,"/agents.md")).status,503);
+const warn=console.warn;
+try {
+  console.warn=()=>{};
+  assert.equal((await mod.readPublicDocument(new Request(url),env,host,"/agents.md")).status,503);
+} finally { console.warn=warn; }
 for(const p of ["/","/checkout","/robots.txt","/sitemap.xml","/api/ucp/mcp","/.well-known/ucp",
                  "/.well-known/agents.md","/products/example","/llms.txt/","/agents.md.bak","/pages/access"]){
   assert(!mod.isPublicDocument({method:"GET"},host,p));
