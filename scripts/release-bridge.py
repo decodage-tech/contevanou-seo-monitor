@@ -38,7 +38,7 @@ def check_bundle(data):
     check(rows == customer_rows(rows) and len(rows) == m["count"], "not a public collection")
     discovery = json.loads(utf8(data[META]))
     check(set(discovery)==set(DOMAINS), "wrong domains")
-    for h, (url, version) in discovery.items():
+    for h, (url, version, *indexes) in discovery.items():
         import re
         check(url in {"https://"+s+"/api/ucp/mcp" for s in (h,SHOP)}
               and re.fullmatch(r"\d{4}-\d{2}-\d{2}",version), "invalid discovery")

@@ -44,7 +44,7 @@ QUESTIONS = [
      [r"修理|repair|after.sales|maintenance",r"電池|オーバーホール|ベルト|battery|overhaul|strap|bracelet"]),
     ("battery","時計の電池交換はできますか？公式の案内ページも教えてください。",
      "Do you offer watch battery replacement? Please include the official service page.",
-     [r"電池|battery",r"交換|replac|chang",r"https://(?:www|en)\.contevanou\.com/"]),
+     [r"電池|battery",r"交換|replac|chang"]),
     ("visit", "コントワーヌの来店予約の方法と公式予約ページのURLを教えてください。",
      "How can I book a visit to your boutique? Please give the official appointment URL.",
      [r"予約|appoint|book|reserv", r"/pages/visit-reservation"]),
@@ -143,6 +143,8 @@ def ask(endpoint,lang,topics=QUESTIONS):
                 if not attempt:
                     got+=1
                 missing=review_answer(s,lang,patterns)
+                if topic=="battery" and not re.search(r"https://(?:www|en)\.contevanou\.com/collections/battery-replacement",s):
+                    missing.append("service URL")
                 # Never publish a raw answer. Record both first-pass and retry evidence.
                 print("ASK" if not attempt else "ASK_RECHECK",lang,topic,"200",len(s),
                       sha(s.encode())[:16],"review",missing,flush=True)

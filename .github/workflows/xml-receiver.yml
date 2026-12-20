@@ -38,6 +38,16 @@ jobs:
       - name: Verify both live Shopify trees without credentials
         if: github.event_name == 'pull_request'
         run: python3 -u xml/publish.py preview
+      - name: Validate the storefront catalog and live Ask responses without credentials
+        if: github.event_name == 'pull_request'
+        run: |
+          PYTHONPATH=ai_sync python3 - <<'PY'
+          from sources import origin_info
+          from build import directory_index
+          for host, (_, _, paths) in origin_info().items():
+              directory_index(host, paths)
+          PY
+          python3 ai_sync/verify.py --strict --ask
       - name: Publish verified changes only to the bound sitemap namespace
         if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && github.repository == 'decodage-tech/contevanou-seo-monitor'
         env:

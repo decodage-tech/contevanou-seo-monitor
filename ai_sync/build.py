@@ -162,6 +162,21 @@ def article(item):
     label="参照" if JA.search(title) else "Sources"
     return "### "+title+"\n\n"+answer+("\n\n"+label+" · "+" | ".join(extra) if extra else "")
 
+def directory_index(host, paths):
+    from urllib.parse import quote, unquote
+    check(host in DOMAINS and isinstance(paths,list) and 500<=len(paths)<=10000
+          and sorted(set(paths))==paths,"invalid index")
+    for path in paths:
+        raw=unquote(path,errors="strict")
+        check(re.fullmatch(r"/(?:(?:products|collections|pages)/[^/]+|blogs/[^/]+(?:/[^/]+)?)",path)
+              and quote(raw,safe="/~")==path and raw.count("/")==path.count("/")
+              and not any(x in (".","..") for x in raw.split("/"))
+              and not re.search(r"[?#%\\@<>\x00-\x1f]|(?:shpat_|cfut_|github_pat_|example-t-shirt)",raw,re.I),
+              "unsafe public index link")
+    print("CATALOG",host,len(paths))
+    return "\n".join("- https://"+host+path for path in paths)
+
+
 def build(rows,discovery):
     facts=prepare(rows)
     files={}
@@ -177,7 +192,12 @@ def build(rows,discovery):
             links.add(base+"/"+path)
         for page in ("access","inquiry","visit-reservation"):
             links.add(base+"/pages/"+page)
-        endpoint,version=discovery[h]
+        endpoint,version,*indexes=discovery[h]
+        check(len(indexes)<=1,"invalid directory")
+        if indexes:
+            check({"/blogs/c-museum","/blogs/%E3%83%8B%E3%83%A5%E3%83%BC%E3%82%B9"}<=set(indexes[0]),"missing official blogs")
+            directory+="\n- [C.Museum]("+base+"/blogs/c-museum)\n- [ニュース · News]("+base+"/blogs/%E3%83%8B%E3%83%A5%E3%83%BC%E3%82%B9)"
+            directory+="\n\n公式ページで最新の価格・在庫・購入条件をご確認ください。\nCheck each official page for current pricing, availability and terms."
         info=("## ご案内 · Store information\n\n"+INTRO+"\n\n"+SERVICE+"\n\n"+directory+
               "\n\n## 店舗への質問 · Ask the boutique\n\n"+
               "\n".join("- "+v for v in (base+"/agents.md",base+"/llms-full.txt",base+"/llms.txt",
@@ -190,6 +210,8 @@ def build(rows,discovery):
         full=header+"\n\n"+info+"## ご質問と回答 · Questions and answers ("+str(len(facts))+")\n\n"
         full+="\n\n".join(article(item) for item in ordered)
         index=header+"\n\n"+info.rstrip()
+        if indexes:
+            full+="\n\n## 公開商品・ブランド・記事・店舗情報 · Products, collections, articles and pages\n\n"+directory_index(h,indexes[0])
         for path,body in zip(PATHS,(guide,index,full)):
             data=(body.strip()+"\n").encode()
             check(1000<len(data)<1_900_000 and "CONTÉVANOU" in utf8(data) and MAP in body,"bad output")

@@ -73,6 +73,25 @@ def validate_links(urls):
     if missing:
         raise ValueError("broken official reference")
 
+def public_index(host):
+    base="https://"+host
+    indexes=xml(base+"/sitemap.xml")
+    refs=set()
+    for kind in ("blogs","articles","products","collections","pages"):
+        children=[u for u in indexes if re.fullmatch(re.escape(base+"/sitemap_"+kind)+r"_\d+\.xml(?:\?[a-zA-Z0-9=&_-]+)?",u)]
+        if not 1<=len(children)<=25:
+            raise ValueError("incomplete official catalog")
+        entries=set().union(*(xml(u) for u in sorted(children)))
+        if not entries or len(entries)>50000:
+            raise ValueError("invalid catalog size")
+        for u in entries:
+            if not u.startswith(base+"/"):
+                raise ValueError("unexpected origin")
+            if u!=base+"/":
+                refs.add(urllib.parse.quote(urllib.parse.unquote(u[len(base):],errors="strict"),safe="/~"))
+    return sorted(refs)
+
+
 def origin_info():
     info={}
     for h in DOMAINS:
@@ -83,7 +102,7 @@ def origin_info():
         version=json.loads(b)["ucp"]["version"]
         if not re.fullmatch(r"\d{4}-\d{2}-\d{2}",version):
             raise ValueError("invalid UCP version")
-        info[h]=[endpoint,version]
+        info[h]=[endpoint,version,public_index(h)]
     return info
 
 def check_map():
