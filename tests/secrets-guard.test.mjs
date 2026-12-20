@@ -21,7 +21,7 @@ import { SECRET_PATTERNS, scanContent } from "../scripts/lib/backup-core.mjs";
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 
 const SCAN_DIRS = ["scripts", "config", ".github/workflows"];
-const SCAN_EXT = new Set([".mjs", ".js", ".json", ".yml", ".yaml", ".disabled"]);
+const SCAN_EXT = new Set([".mjs", ".js", ".json", ".yml", ".yaml", ".disabled", ".py"]);
 
 function walk(dir, out = []) {
   for (const name of readdirSync(dir)) {
@@ -42,8 +42,8 @@ test("コード・設定・ワークフローに秘密値が無い", () => {
   const hits = [];
   for (const f of files) {
     const text = readFileSync(f, "utf8");
-    const r = scanContent(text, { allowEmails: ["reservations@notify.contevanou.com"] });
-    for (const b of r.blocking) hits.push(`${f}: ${b.pattern} ${b.sample}`);
+    const r = scanContent(text, { allowEmails: ["info@contevanou.com"] });
+    for (const b of r.blocking) hits.push(`${f}: ${b.pattern}`);
   }
   assert.deepEqual(hits, []);
 });
@@ -104,4 +104,12 @@ test("SECRET_PATTERNS は Turnstile 秘密鍵を検出できる", () => {
   const r = scanContent(sample);
   assert.ok(r.blocking.some((b) => b.pattern === "turnstile_secret"));
   assert.ok(SECRET_PATTERNS.length >= 6);
+});
+
+test("a URL slug and a credential in another list item are separate fields", () => {
+  const marker = "x".repeat(40);
+  assert.equal(scanContent('/blogs/' + marker + ',/story/secret').blocking.length, 0);
+  for (const sample of ['token=' + marker, marker + ' secret', 'cfut_' + marker]) {
+    assert(scanContent(sample).blocking.some(b => b.pattern === "cloudflare_token"));
+  }
 });

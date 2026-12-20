@@ -83,7 +83,7 @@ export const SECRET_PATTERNS = [
   { name: "openai_key", re: /\bsk-[A-Za-z0-9]{20,}\b/g },
   { name: "jwt", re: /\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b/g },
   { name: "bearer_token", re: /\bBearer\s+[A-Za-z0-9\-._~+/]{24,}=*/g },
-  { name: "cloudflare_token", re: /\b[A-Za-z0-9_-]{40}\b(?=[^\n]*\b(?:token|secret)\b)/gi },
+  { name: "cloudflare_token", re: /\b(?:cfut|cfat)_[A-Za-z0-9_-]{24,}\b|\b[A-Za-z0-9_-]{40}\b(?=[^\n,]{0,64}\b(?:token|secret)\b)|(?:token|secret)[\s"':=]{1,12}[A-Za-z0-9_-]{40}\b/gi },
 ];
 
 /** 個人情報の疑い。ブロックはせず警告のみ（公開連絡先は allowlist で除外）。 */
