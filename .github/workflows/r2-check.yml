@@ -1,0 +1,26 @@
+name: Offline release safeguards
+on:
+  pull_request:
+    branches: [main]
+    paths: ['scripts/**', 'config/**', 'tests/**', 'ai_sync/**', 'package*.json', '.github/workflows/r2-*.yml', '.github/workflows/cloudflare-fallback.yml']
+permissions:
+  contents: read
+jobs:
+  offline:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22'
+      - run: npm ci --ignore-scripts --no-fund --no-audit
+      - run: npm run check && npm test
+      - run: |
+          node tests/fixtures/build-fixture.mjs
+          node scripts/verify-restore-local.mjs --dir=tests/fixtures/sample
+          node ai_sync/worker-test.mjs
+          python3 ai_sync/test_release.py > "$RUNNER_TEMP/test.log"
+          python3 tests/recovery.py > "$RUNNER_TEMP/restore.log"

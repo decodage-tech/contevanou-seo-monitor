@@ -1,0 +1,81 @@
+name: R2 Backup (CONTÉVANOU)
+on:
+  workflow_run:
+    workflows: ["CONTÉVANOU KB release"]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      mode:
+        type: choice
+        description: "Validate a fresh main sync, or check an isolated prefix"
+        options: [dry, isolated]
+        required: true
+        default: dry
+
+permissions:
+  contents: read
+  actions: read
+jobs:
+  backup:
+    concurrency:
+      group: contevanou-ai-kb-release
+      cancel-in-progress: false
+    # Keep automated writes disabled until verified in a separately approved change.
+    if: >-
+      github.repository == 'decodage-tech/contevanou-seo-monitor' &&
+      github.ref == 'refs/heads/main' &&
+      ((github.event_name == 'workflow_dispatch' && vars.R2_MANUAL_APPROVED == 'true') ||
+      (false && github.event_name == 'workflow_run' &&
+       github.event.workflow_run.path == '.github/workflows/contevanou-ai-sync.yml' &&
+       github.event.workflow_run.head_repository.full_name == github.repository &&
+       github.event.workflow_run.head_sha == github.sha &&
+       github.event.workflow_run.head_branch == 'main' &&
+       github.event.workflow_run.conclusion == 'success'))
+    runs-on: ubuntu-latest
+    environment: production-backup
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22'
+      - name: Install locked dependencies
+        run: |
+          node -e "if (+process.versions.node.split('.')[0] < 22) process.exit(1)"
+          npm ci --ignore-scripts --no-fund --no-audit
+          npm run check
+      - run: npm test
+      - name: Select data source
+        id: source
+        env:
+          DIRECT: ${{ secrets.CONTEVANOU_AI_SHOPIFY_CLIENT_ID != '' && secrets.CONTEVANOU_AI_SHOPIFY_CLIENT_SECRET != '' }}
+        run: echo "direct=$DIRECT" >> "$GITHUB_OUTPUT"
+      - if: steps.source.outputs.direct != 'true'
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: refs/heads/ai-kb-input
+          path: received
+          persist-credentials: false
+          sparse-checkout: /source/latest.json
+          sparse-checkout-cone-mode: false
+      - name: Verify public generation and read back all objects
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          CF_AI: ${{ secrets.CONTEVANOU_AI_CF_TOKEN }}
+          SHOP_ID: ${{ secrets.CONTEVANOU_AI_SHOPIFY_CLIENT_ID }}
+          SHOP_SECRET: ${{ secrets.CONTEVANOU_AI_SHOPIFY_CLIENT_SECRET }}
+          INPUT_KEY: ${{ steps.source.outputs.direct != 'true' && secrets.CONTEVANOU_AI_INPUT_KEY || '' }}
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          R2_TOKEN_EXPIRES_AT: ${{ vars.R2_TOKEN_EXPIRES_AT }}
+          BACKUP_ENABLED: 'false'
+          MODE: ${{ github.event_name == 'workflow_run' && 'auto' || inputs.mode }}
+          SYNC_RUN_ID: ${{ github.event.workflow_run.id }}
+        run: node scripts/backup.mjs
+      - if: failure()
+        run: echo "::error::Backup failed. Check the last verified generation before retrying."

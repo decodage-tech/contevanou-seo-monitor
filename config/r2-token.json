@@ -1,0 +1,9 @@
+{
+  "permissions": [
+    "Object Read & Write"
+  ],
+  "issuedAt": null,
+  "expiresAt": null,
+  "rotationWarnDays": 30,
+  "rotationFailDays": 7
+}

@@ -17,12 +17,13 @@ concurrency:
   cancel-in-progress: false
 jobs:
   monitor:
+    if: github.repository == 'decodage-tech/contevanou-seo-monitor' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 4
     env:
-      CF_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CF_TOKEN: ${{ secrets.CONTEVANOU_CF_FALLBACK_TOKEN }}
       CF_ZONE: ${{ vars.CLOUDFLARE_ZONE_ID || '75d5ab71f3abf98bc88817c0b383b566' }}
-      ACTIVE: ${{ vars.CLOUDFLARE_FALLBACK_ACTIVE || 'false' }}
+      ACTIVE: ${{ vars.CLOUDFLARE_FALLBACK_ACTIVE == 'true' && vars.CONTEVANOU_CF_FALLBACK_WRITES == 'approved' }}
       DRY_RUN: ${{ github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.dry_run) }}
     steps:
       - name: Guarded health check and emergency redirect
@@ -143,10 +144,18 @@ jobs:
           try:
               verified = api(verify_path, base='https://api.cloudflare.com/client/v4')
               verification_ok = verified.get('status') == 'active'
-              print('Token verification active:', verification_ok)
+              print('Token verification active:', verification_ok, 'expiry configured:', bool(verified.get('expires_on')))
+              if verified.get('expires_on'):
+                  from datetime import datetime, timezone
+                  days = (datetime.fromisoformat(verified['expires_on'].replace('Z','+00:00')) - datetime.now(timezone.utc)).days
+                  if days <= 30:
+                      print('::warning::Emergency token expires in', days, 'days')
           except SystemExit as exc:
               print('Token verification:', str(exc))
-          print('Testing redirect phase independently (GET only).')
+          zone_info = api('')
+          if zone_info.get('name') != 'contevanou.com' or zone_info.get('status') != 'active':
+              raise SystemExit('Wrong or inactive zone; no write.')
+          print('Verified active zone. Checking redirect phase (GET only).')
           _, rule = current()
           if not verification_ok:
               raise SystemExit('Redirect read succeeded but token verification failed; no write.')

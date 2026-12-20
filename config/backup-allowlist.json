@@ -1,0 +1,69 @@
+{
+  "version": 1,
+  "sources": [
+    {
+      "url": "https://www.contevanou.com/agents.md",
+      "locale": "ja",
+      "kind": "aeo",
+      "name": "agents.md"
+    },
+    {
+      "url": "https://www.contevanou.com/llms.txt",
+      "locale": "ja",
+      "kind": "aeo",
+      "name": "llms.txt"
+    },
+    {
+      "url": "https://www.contevanou.com/llms-full.txt",
+      "locale": "ja",
+      "kind": "kb",
+      "name": "llms-full.txt"
+    },
+    {
+      "url": "https://en.contevanou.com/agents.md",
+      "locale": "en",
+      "kind": "aeo",
+      "name": "agents.md"
+    },
+    {
+      "url": "https://en.contevanou.com/llms.txt",
+      "locale": "en",
+      "kind": "aeo",
+      "name": "llms.txt"
+    },
+    {
+      "url": "https://en.contevanou.com/llms-full.txt",
+      "locale": "en",
+      "kind": "kb",
+      "name": "llms-full.txt"
+    }
+  ],
+  "aiManifest": {
+    "key": "_shared/ai-delivery.json"
+  },
+  "piiAllowEmails": [
+    "info@contevanou.com"
+  ],
+  "sitemapIndexes": [
+    {
+      "url": "https://www.contevanou.com/sitemap.xml",
+      "locale": "ja",
+      "name": "sitemap-index.xml",
+      "maxChildren": 50
+    },
+    {
+      "url": "https://en.contevanou.com/sitemap.xml",
+      "locale": "en",
+      "name": "sitemap-index.xml",
+      "maxChildren": 50
+    }
+  ],
+  "piiAllowPhones": [
+    "03-3299-8008",
+    "+81-3-3299-8008",
+    "+81 3-3299-8008",
+    "+81 3 3299 8008"
+  ],
+  "supplement": "https://sitemaps.contevanou.com/sitemap-supplement.xml",
+  "workerSHA256": "fb2434c3aaaa1051da1b69fb54e82f5d78aa32d9edcaaef9d10be9e94394fd96"
+}

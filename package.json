@@ -1,0 +1,28 @@
+{
+  "name": "contevanou-verified-backup",
+  "version": "6.0.0",
+  "private": true,
+  "description": "Verified public releases and offline recovery",
+  "scripts": {
+    "test": "node --test tests/*.test.mjs",
+    "test:core": "node --test tests/backup-core.test.mjs",
+    "test:guard": "node --test tests/secrets-guard.test.mjs",
+    "check": "find scripts tests -name '*.mjs' -type f -print0 | xargs -0 -n1 node --check",
+    "backup:dry": "MODE=dry node scripts/backup.mjs --dry-run",
+    "backup": "node scripts/backup.mjs",
+    "verify": "node scripts/verify-restore.mjs",
+    "verify:refs": "node scripts/verify-restore.mjs --refs-only",
+    "verify:local": "node scripts/verify-restore-local.mjs",
+    "usage": "node scripts/r2-usage.mjs",
+    "presign": "node scripts/presign-download.mjs",
+    "restore:dry": "node scripts/restore.mjs"
+  },
+  "devDependencies": {
+    "@aws-sdk/client-s3": "3.1194.0",
+    "@aws-sdk/s3-request-presigner": "3.1194.0",
+    "fast-xml-parser": "5.12.1"
+  },
+  "engines": {
+    "node": ">=22"
+  }
+}
