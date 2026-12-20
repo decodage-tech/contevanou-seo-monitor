@@ -21,7 +21,9 @@ class Tests(unittest.TestCase):
         kv=Fake()
         switch(kv,state,lambda _:None,live)
         self.assertEqual(json.loads(kv.read(KEY))["previous"]["xml"],"old")
-        switch(kv,(b"new",meta,"github-v1",b"new"))
+        with self.assertRaisesRegex(Abort,"timestamp drift"):
+            switch(kv,(b"new",meta,"github-v1",b"new"))
+        switch(kv,(b"new",json.loads(kv.read(KEY))["current"],"github-v1",b"new"))
         self.assertEqual(kv.writes,1)
     def test_hold(self):
         kv=Fake()
@@ -68,6 +70,25 @@ class Tests(unittest.TestCase):
         self.assertTrue(eligible(a,get,{},found)[0])
         self.assertEqual(found,{a,b})
         self.assertFalse(eligible(b,get)[0])
+    def test_migration_and_failure(self):
+        from unittest.mock import patch
+        a,b=["https://"+h+"/pages/visit-reservation" for h in DOMAINS]
+        live={a,b}
+        def standard_for(host,retrieve):
+            return {a} if host==DOMAINS[0] else {b}
+        with patch("publish.public_state",return_value=(b"old",live,meta,"github-v1")), \
+             patch("publish.standard",side_effect=standard_for), \
+             patch("publish.discover_links",return_value=set()), \
+             patch("publish.eligible",return_value=(True,"eligible")) as audit:
+            state=build(lambda _:None,["/pages/visit-reservation"])
+            self.assertIsNone(state[-1])
+            kv=Fake()
+            with self.assertRaises(Abort):
+                switch(kv,state)
+            self.assertEqual(kv.writes,0)
+            audit.side_effect=TimeoutError
+            with self.assertRaises(TimeoutError):
+                build(lambda _:None,["/pages/visit-reservation"])
     def test_noindex(self):
         for tag in ('robots','googlebot'):
             head=Head()

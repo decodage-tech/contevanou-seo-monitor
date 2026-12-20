@@ -77,6 +77,12 @@ class Checks(TestCase):
                 (("Sorry","Book a visit https://en.contevanou.com/pages/visit-reservation"),True)]:
             with patch("verify.time.sleep"),patch("verify.mcp",side_effect=[None,*answers]):
                 self.assertEqual(ask("","en",QUESTIONS[-1:]),valid)
+    def test_throttling_stops_batch(self):
+        from urllib.error import HTTPError
+        with patch("verify.time.sleep"),patch("verify.mcp",side_effect=[None,HTTPError("faq",429,"limit",{},None)]) as call:
+            with self.assertRaises(HTTPError):
+                ask("","ja")
+            self.assertEqual(call.call_count,2)
     def test_release(self):
         c=Memory()
         a,files,_=snapshot(600)

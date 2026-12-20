@@ -117,6 +117,8 @@ def link(base, href):
         path=clean(quote(unquote(p.path,errors="strict"),safe="/~"))
         if re.search(r"%(?:2f|5c|25|00|3f|23)",p.path,re.I):
             return None
+        if path.startswith("/pages/avada-") or path.endswith("/example-t-shirt"):
+            return None
         if not re.fullmatch(r"/(?:(?:pages|products|collections)/[^/]+|blogs/[^/]+(?:/[^/]+)?|policies/[a-z-]+)",path):
             return None
         return "https://"+p.netloc+path
@@ -155,7 +157,9 @@ def eligible(url, retrieve=fetch, robots_cache=None, alternates=None):
     if 'text/html' not in headers.get('Content-Type','').lower(): return False,'non-HTML'
     if re.search(r'\b(noindex|none)\b',','.join(headers.get_all('X-Robots-Tag',[]) if hasattr(headers,'get_all') else [headers.get('X-Robots-Tag','')]).lower()): return False,'X-Robots-Tag'
     p=Head(); p.feed(body.decode('utf-8',errors='strict'))
-    if p.noindex or p.canon!=[url]: return False,'noindex or canonical mismatch'
+    if p.noindex: return False,"noindex"
+    if len(p.canon)!=1 or not link(url,p.canon[0]): return False,"invalid canonical"
+    if p.canon!=[url]: return False,"canonical mismatch"
     for locale, domain in zip(("ja","en"),DOMAINS):
         targets={link(url,v) for lang,v in p.locales if lang==locale}
         if len(targets)!=1: return False,"alternate mismatch"
@@ -206,7 +210,7 @@ def build(retrieve=fetch, paths=None):
             ok,why=eligible(url,retrieve,robots,alt)
             if not ok:
                 if url in live:
-                    check(why.startswith("permanent HTTP") or why in ("X-Robots-Tag","noindex or canonical mismatch","robots denied"),"ambiguous live change")
+                    check(why.startswith("permanent HTTP") or why in ("X-Robots-Tag","noindex","canonical mismatch","robots denied"),"ambiguous live change")
                     if retrieve is fetch:
                         time.sleep(3)
                     check(eligible(url,retrieve,{})==(False,why),"inconsistent removal")
@@ -230,6 +234,7 @@ def build(retrieve=fetch, paths=None):
     check(all(any(u.startswith("https://"+h+"/") for u in chosen) for h in DOMAINS),"receiver v1 requires both hosts")
     xml = (START+"".join("  <url>\n    <loc>"+u+"</loc>\n  </url>\n" for u in sorted(chosen))+"</urlset>").encode()
     check(len(xml)<900000 and len(xml_tree(xml,"urlset"))==len(chosen),"result")
+    print("XML verified unique",len(standard_set)+len(chosen),"duplicates",0,"previous SHA",sha(before),"previous UTC",status.get("updatedAt"))
     print("CANDIDATE",len(chosen),"standard overlaps removed",len(live & standard_set),"SHA",sha(xml))
     for url in sorted(chosen):
         print("LOC",url)
@@ -274,6 +279,8 @@ def switch(cloud, state, delay=time.sleep, public=public_state):
         old = json.loads(prior)
         check(old["base"]==sha(legacy) and old["baseUpdatedAt"]==source["updatedAt"] and
               old["current"]["xml"].encode()==before and old["current"]["sha256"]==sha(before),"concurrent or manual change")
+    if prior is not None:
+        check(old["current"]["updatedAt"]==meta["updatedAt"],"timestamp drift")
     if xml==before:
         print("UNCHANGED verified KV writes 0",sha(xml))
         return
@@ -283,6 +290,7 @@ def switch(cloud, state, delay=time.sleep, public=public_state):
     data = as_json(dict(common,current=current,previous=previous))
     check(cloud.read(KEY,True)==prior and cloud.read("sitemap-supplement.xml")==legacy and
           json.loads(cloud.read("sitemap-supplement.meta"))==source,"concurrent edit")
+    check(sha(json.loads(data)["previous"]["xml"].encode())==sha(before),"previous snapshot")
     cloud.put(data)
     try:
         for wait in (3,10,20,35,55,80,105,55):

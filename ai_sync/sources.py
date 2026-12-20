@@ -39,7 +39,10 @@ def xml(url):
     root=ET.fromstring(b)
     if root.tag.split('}')[-1] not in ("sitemapindex","urlset"):
         raise ValueError("not a sitemap")
-    return {l.text for l in root.findall("./*/{*}loc") if l.text}
+    locations=[l.text for l in root.findall("./*/{*}loc") if l.text]
+    if len(locations)!=len(root) or len(set(locations))!=len(locations):
+        raise ValueError("duplicate or incomplete XML")
+    return set(locations)
 
 def catalog():
     urls=set()
@@ -81,12 +84,19 @@ def public_index(host):
         children=[u for u in indexes if re.fullmatch(re.escape(base+"/sitemap_"+kind)+r"_\d+\.xml(?:\?[a-zA-Z0-9=&_-]+)?",u)]
         if not 1<=len(children)<=25:
             raise ValueError("incomplete official catalog")
-        entries=set().union(*(xml(u) for u in sorted(children)))
+        entries=set()
+        for child in sorted(children):
+            chunk=xml(child)
+            if not chunk or entries.intersection(chunk):
+                raise ValueError("empty or overlapping catalog")
+            entries.update(chunk)
         if not entries or len(entries)>50000:
             raise ValueError("invalid catalog size")
         for u in entries:
             if not u.startswith(base+"/"):
                 raise ValueError("unexpected origin")
+            if u.startswith(base+"/pages/avada-"):
+                continue
             if u!=base+"/":
                 refs.add(urllib.parse.quote(urllib.parse.unquote(u[len(base):],errors="strict"),safe="/~"))
     return sorted(refs)

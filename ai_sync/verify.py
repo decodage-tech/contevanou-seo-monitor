@@ -134,7 +134,7 @@ def ask(endpoint,lang,topics=QUESTIONS):
     print("CHECK",lang,"tools/list HTTP 200 ask_business")
     got=passed=recovered=0
     for i,(topic,ja,en,patterns) in enumerate(topics,2):
-        time.sleep(2)
+        time.sleep(6)
         try:
             for attempt in range(2):
                 if attempt:
@@ -156,13 +156,13 @@ def ask(endpoint,lang,topics=QUESTIONS):
         except urllib.error.HTTPError as e:
             print("ASK",lang,topic,"HTTP",e.code)
             if e.code in (401,403,429):
-                break
+                raise
         except Exception as e:
             print("ASK",lang,topic,type(e).__name__)
     print("SUMMARY",lang,"responses",got,"matched",passed,"of",len(topics),"after retry",recovered)
     return got==passed==len(topics)
 
-def verify(expected=None, questions=False, strict=False, booking=False):
+def verify(expected=None, questions=False, strict=False, booking=False, coverage=False):
     topics=QUESTIONS[-1:] if booking else QUESTIONS
     ok=True
     endpoints={}
@@ -185,7 +185,7 @@ def verify(expected=None, questions=False, strict=False, booking=False):
                             flags.append(key)
                     if not match:
                         flags.append("type")
-                    if questions and strict and path=="/llms-full.txt":
+                    if (questions or coverage) and strict and path=="/llms-full.txt":
                         valid &= check_sources(s,lang,topics)
                     if expected or strict:
                         valid &= not flags and bool(headers.get("ETag") or cache) and "utf-8" in ct
@@ -209,6 +209,9 @@ def verify(expected=None, questions=False, strict=False, booking=False):
         for lang,endpoint in endpoints.items():
             try:
                 ok &= ask(endpoint,lang,topics)
+            except urllib.error.HTTPError as e:
+                print("ASK",lang,"HTTP",e.code,"stopping requests")
+                return False
             except Exception as e:
                 print("ASK",lang,"tools/list failed",type(e).__name__)
                 ok=False
@@ -217,7 +220,8 @@ def verify(expected=None, questions=False, strict=False, booking=False):
 if __name__=="__main__":
     p=argparse.ArgumentParser()
     p.add_argument("--ask",action="store_true")
+    p.add_argument("--coverage",action="store_true",help="Check published evidence without calling Ask")
     p.add_argument("--strict",action="store_true")
     p.add_argument("--booking",action="store_true")
     a=p.parse_args()
-    sys.exit(0 if verify(questions=a.ask or a.booking,strict=a.strict,booking=a.booking) else 1)
+    sys.exit(0 if verify(questions=a.ask or a.booking,strict=a.strict,booking=a.booking,coverage=a.coverage) else 1)
