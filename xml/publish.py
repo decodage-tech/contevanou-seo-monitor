@@ -6,14 +6,14 @@ from datetime import datetime, timezone
 from html.parser import HTMLParser
 from pathlib import Path
 from urllib.parse import quote, unquote, urlsplit
-from urllib.robotparser import RobotFileParser
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "ai_sync"))
 from verify import request, sha, DOMAINS
-from cloud import Abort, check, Cloud, as_json
+from cloud import Abort, check, Cloud, as_json, log_deployment
+from discovery import SUPPLEMENT, StoreRobots
 
 NS = "{http://www.sitemaps.org/schemas/sitemap/0.9}"
 EDGE = "https://sitemaps.contevanou.com"
-PUBLIC = EDGE + "/sitemap-supplement.xml"
+PUBLIC = SUPPLEMENT
 KEY = "xml:github:v1"
 INPUT = Path(__file__).with_name("candidates.json")
 KINDS = {"agentic_discovery","products","collections","articles","blogs","pages"}
@@ -89,16 +89,22 @@ class Head(HTMLParser):
         if tag=='meta' and (a.get('name') or '').lower() in ('robots','googlebot'):
             if re.search(r'\b(noindex|none)\b', (a.get('content') or '').lower()): self.noindex=True
 
+def index_allowed(headers):
+    tags = (headers.get_all('X-Robots-Tag', []) if hasattr(headers, 'get_all')
+            else [headers.get('X-Robots-Tag', '')])
+    return not re.search(r'\b(noindex|none)\b', ','.join(tags), re.I)
+
+
 def eligible(url, retrieve=fetch, robots_cache=None):
     robots_cache = {} if robots_cache is None else robots_cache
     host=urlsplit(url).netloc
     if host not in robots_cache:
         data,_=retrieve(f'https://{host}/robots.txt')
-        rp=RobotFileParser(); rp.parse(data.decode('utf-8').splitlines()); robots_cache[host]=rp
+        robots_cache[host]=StoreRobots(data.decode('utf-8'))
     if not robots_cache[host].can_fetch('Googlebot',url): return False,'robots denied'
     body,headers=retrieve(url)
     if 'text/html' not in headers.get('Content-Type','').lower(): return False,'non-HTML'
-    if re.search(r'\b(noindex|none)\b',','.join(headers.get_all('X-Robots-Tag',[]) if hasattr(headers,'get_all') else [headers.get('X-Robots-Tag','')]).lower()): return False,'X-Robots-Tag'
+    if not index_allowed(headers): return False,'X-Robots-Tag'
     p=Head(); p.feed(body.decode('utf-8',errors='strict'))
     if p.noindex or p.canon!=[url]: return False,'noindex or canonical mismatch'
     for locale, domain in zip(("ja","en"),DOMAINS):
@@ -109,8 +115,16 @@ def eligible(url, retrieve=fetch, robots_cache=None):
 def public_state(retrieve=fetch):
     body,h = retrieve(PUBLIC)
     status = json.loads(retrieve(EDGE+"/status")[0])
-    locs = [e.findtext(NS+"loc","") for e in xml_tree(body,"urlset")]
-    check(status.get("ok") and "xml" in h.get("Content-Type","") and
+    locs = []
+    for entry in xml_tree(body,"urlset"):
+        check(entry.tag == NS+"url" and len(entry.findall(NS+"loc")) == 1, "invalid sitemap entry")
+        url = entry.findtext(NS+"loc","")
+        parts = urlsplit(url)
+        check(parts.netloc in DOMAINS and url == "https://"+parts.netloc+clean(parts.path), "noncanonical loc")
+        locs.append(url)
+    mime = h.get("Content-Type","").split(";")[0].strip().lower()
+    check(status.get("ok") is True and status.get("url")==PUBLIC and index_allowed(h) and
+          mime in ("application/xml","text/xml") and status.get("bytes")==len(body) and
           status["sha256"] == sha(body) == h.get("ETag","").strip('"') and
           status["urlCount"] == len(set(locs)) == len(locs) and not status["duplicateCount"],"public status mismatch")
     return body, set(locs), status, h.get("X-XML-Receiver","")
@@ -128,6 +142,11 @@ def build(retrieve=fetch, paths=None):
     urls = {"https://"+h+clean(p) for h in DOMAINS for p in paths}
     check(live <= (urls | standard_set), "unexpected loss of live URL")
     chosen, robots = set(), {}
+    for host in DOMAINS:
+        data,h = retrieve("https://"+host+"/robots.txt")
+        check(h.get("Content-Type","").split(";")[0].strip().lower()=="text/plain", "robots MIME")
+        robots[host]=StoreRobots(data.decode("utf-8"))
+        check("*" in robots[host].groups, "missing storefront rules")
     def audit(url):
         return url,eligible(url,retrieve,robots)
     with ThreadPoolExecutor(2) as pool:
@@ -138,6 +157,7 @@ def build(retrieve=fetch, paths=None):
             print("EXCLUDED",url,why)
             continue
         chosen.add(url)
+    print("VERIFIED direct 200, HTML, canonical, hreflang, Googlebot and index permission",len(chosen))
     check(all(any(u.startswith("https://"+h+"/") for u in chosen) for h in DOMAINS),"empty locale")
     check(not chosen.intersection(standard_set) and (live - chosen) <= standard_set, "unexpected removal")
     xml = (START+"".join("  <url>\n    <loc>"+u+"</loc>\n  </url>\n" for u in sorted(chosen))+"</urlset>").encode()
@@ -162,7 +182,9 @@ class Sitemap:
         account = zones[0]["account"]["id"]
         check(re.fullmatch("[0-9a-f]{32}",account),"account")
         root = "/accounts/"+account
-        config=self.call("sitemap settings",root+"/workers/scripts/sitemap-supplement/settings")
+        script=root+"/workers/scripts/sitemap-supplement"
+        config=self.call("sitemap settings",script+"/settings")
+        log_deployment(self,script)
         ns=[b["namespace_id"] for b in config["bindings"] if b["type"]=="kv_namespace" and b["name"]=="SITEMAP_KV"]
         check(len(ns)==1 and re.fullmatch("[0-9a-f]{32}",ns[0]),"bound namespace")
         self.namespace=root+"/storage/kv/namespaces/"+ns[0]

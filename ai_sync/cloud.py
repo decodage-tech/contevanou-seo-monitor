@@ -22,6 +22,27 @@ def check(condition, label):
 def as_json(data):
     return json.dumps(data,ensure_ascii=False,separators=(",",":"),sort_keys=True).encode()
 
+
+def log_deployment(client, script):
+    """Read the versions serving traffic, independent of the KV content hash."""
+    try:
+        result=client.call("live deployment", script+"/deployments")
+        versions=result["deployments"][0]["versions"]
+        active=[]
+        for version in versions:
+            uid,traffic=version["version_id"],version["percentage"]
+            check(re.fullmatch(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}",uid)
+                  and type(traffic) in (int,float) and 0<=traffic<=100, "deployment metadata")
+            if traffic:
+                active.append((uid,traffic))
+        check(abs(sum(t for _,t in active)-100)<.001,"traffic split")
+        for uid,traffic in active:
+            print("WORKER",script.rsplit("/",1)[-1],uid,"traffic",traffic)
+    except (Abort, OSError, ValueError, KeyError, TypeError, IndexError):
+        # Metadata access is read-only and optional. Never escalate token scopes.
+        print("::warning::Active Worker version unavailable. Check the deployment dashboard.")
+
+
 class Cloud:
     def __init__(self):
         self.token=os.environ.get("CF_AI","").strip()
@@ -44,6 +65,7 @@ class Cloud:
         self.namespace=self.root+"/storage/kv/namespaces/"+kv[0]
         check(self.call("namespace",self.namespace)["title"]==NAMESPACE,"KV name mismatch")
         check(sha(self.read(BACKUP))==PREVIOUS,"unverified backup")
+        log_deployment(self,self.worker)
         print("AUDIT active token, zone, six routes, live binding and rollback snapshot validated")
     def call(self,label,path,data=None,method=None,raw=False,optional=False,quiet=False):
         headers={"Authorization":"Bearer "+self.token,"Accept":"*/*"}

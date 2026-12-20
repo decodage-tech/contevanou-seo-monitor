@@ -9,6 +9,7 @@ import unicodedata
 import urllib.error
 import urllib.parse
 import urllib.request
+from discovery import check_robots
 
 DOMAINS = ("www.contevanou.com", "en.contevanou.com")
 SHOP = "7e7d24-a8.myshopify.com"
@@ -42,6 +43,17 @@ QUESTIONS = [
     ("repairs", "腕時計の修理・アフターサービスは受けられますか？対応内容は？",
      "What watch repairs and after-sales services do you offer?",
      [r"修理|repair|after.sales|maintenance",r"電池|オーバーホール|ベルト|battery|overhaul|strap|bracelet"]),
+    ("battery", "新宿駅の近くで腕時計の電池交換を相談したいです。料金と所要時間は？",
+     "Do you offer watch battery replacement near Shinjuku Station? What does it cost and how long does it take?",
+     [r"電池交換|battery", r"(?<!\d)1,?100(?!\d)", r"(?<!\d)1,?650(?!\d)",
+      r"日本ブランド|国産|Japanese", r"外国ブランド|舶来|foreign|international|non-Japanese|overseas"]),
+    ("returns", "国内通販で商品に問題があった場合、到着日を含め何日以内に連絡すればいいですか？",
+     "For a domestic online purchase with a problem, what is the contact deadline, and is the delivery date included?",
+     [r"(?<!\d)3日以内|\bwithin (?:3|three) (?:calendar )?days\b",
+      r"(?:到着|受取|お届け)日.{0,12}(?:含|1日目)|(?:count|includ).{0,48}(?:delivery|receipt|arriv)|(?:delivery|receipt|arriv).{0,40}(?:day (?:one|1)|included|first day)"]),
+    ("shipping", "オンラインストアから海外に配送できますか？",
+     "Can you ship an online order overseas?",
+     [r"日本国内(?:のみ|に限|に限定)|only (?:to |within |in |for ).{0,36}Japan\b|(?:within |in |to )Japan only\b|limited to .{0,24}Japan\b"]),
     ("visit", "コントワーヌの来店予約の方法と公式予約ページのURLを教えてください。",
      "How can I book a visit to your boutique? Please give the official appointment URL.",
      [r"予約|appoint|book|reserv", r"/pages/visit-reservation"]),
@@ -103,25 +115,47 @@ def mcp(endpoint, number, question, lang):
         if not any(x["name"]=="ask_business" for x in result["tools"]):
             raise ValueError("ask_business absent")
         return
-    answer=result["structuredContent"]["answer"]["plain"].strip()
+    content=result["structuredContent"]
+    if content.get("errors"):
+        raise ValueError("MCP returned structured errors")
+    answer=content["answer"]["plain"].strip()
+    print("MCP",lang,number,"errors",0,"messages",len(content.get("messages") or []))
     if not answer:
         raise ValueError("empty answer")
     return unicodedata.normalize("NFKC",answer)
 
-def review_answer(s,lang,patterns):
+def review_answer(s,lang,patterns,topic=None):
     missing=[n for n,p in enumerate(patterns,1) if not re.search(p,s,re.I)]
     if (lang=="ja") != bool(re.search("[ぁ-んァ-ン]",s)):
         missing.append("language")
-    if re.search(r"not an authori[zs]ed|do not (offer|provide|sell)|not a prestige|試着できません|正規販売店では|取り扱っておりません",s,re.I):
+    if topic=="shipping":
+        if re.search(r"海外(?:への)?(?:配送|発送)(?:は|も)?(?:可能|できます)|\bwe (?:can )?ship (?:worldwide|internationally|overseas)",s,re.I):
+            missing.append("conflicting shipping")
+    elif topic=="returns":
+        if re.search(r"(?<!\d)[27]日以内|\b(?:2|two|7|seven) (?:calendar )?days\b",s,re.I):
+            missing.append("conflicting deadline")
+    elif topic=="battery":
+        if re.search(r"(?:日本ブランド|国産)[^\d]{0,15}1,?650|(?:外国ブランド|舶来)[^\d]{0,15}1,?100|"
+                     r"1,?650(?: yen)? for Japanese|1,?100(?: yen)? for (?:non-Japanese|foreign)|"
+                     r"(?<!non-)Japanese(?:-brand)? watches(?: cost| are)?[:\s]*(?:JPY\s*|¥)?1,?650|"
+                     r"(?:foreign|non-Japanese)(?:-brand)? watches(?: cost| are)?[:\s]*(?:JPY\s*|¥)?1,?100",s,re.I):
+            missing.append("swapped fees")
+    elif re.search(r"not an authori[zs]ed|do not (offer|provide|sell)|not a prestige|試着できません|正規販売店では(?:ない|ありません)|取り扱っておりません",s,re.I):
         missing.append("negative")
     return missing
 
 def check_sources(s,lang,topics):
-    rows=[unicodedata.normalize("NFKC",r) for r in s.split("\n### ")[1:]]
+    # Ignore generated visitor guidance. Only the published Shopify FAQ
+    # section can serve as evidence for an Ask response.
+    _,marker,section=s.partition("## ご質問と回答 · Questions and answers (")
+    if not marker:
+        return False
+    rows=[unicodedata.normalize("NFKC",r) for r in section.split("\n### ")[1:]]
     rows=[r for r in rows if bool(re.search("[ぁ-んァ-ン一-龥]",r.splitlines()[0]))==(lang=="ja")]
+    answers=[re.split(r"\n\n(?:Sources|参照) · ",r.partition("\n")[2])[0] for r in rows]
     supported=True
     for name,_,_,patterns in topics:
-        count=sum(all(re.search(p,r,re.I) for p in patterns) for r in rows)
+        count=sum(not review_answer(a,lang,patterns,name) for a in answers)
         print("CONSISTENCY",lang,name,"supporting FAQ",count)
         supported &= count>0
     return supported
@@ -136,13 +170,15 @@ def ask(endpoint,lang,topics=QUESTIONS):
             for attempt in range(2):
                 if attempt:
                     time.sleep(10)
+                start=time.monotonic()
                 s=mcp(endpoint,i+100*attempt,ja if lang=="ja" else en,lang)
+                elapsed=round(1000*(time.monotonic()-start))
                 if not attempt:
                     got+=1
-                missing=review_answer(s,lang,patterns)
+                missing=review_answer(s,lang,patterns,topic)
                 # Never publish a raw answer. Record both first-pass and retry evidence.
                 print("ASK" if not attempt else "ASK_RECHECK",lang,topic,"200",len(s),
-                      sha(s.encode())[:16],"review",missing,flush=True)
+                      sha(s.encode())[:16],"ms",elapsed,"review",missing,flush=True)
                 if not missing:
                     passed+=1
                     recovered+=attempt
@@ -161,7 +197,9 @@ def verify(expected=None, questions=False, strict=False, booking=False):
     topics=QUESTIONS[-1:] if booking else QUESTIONS
     ok=True
     endpoints={}
+    versions=set()
     for lang,host in zip(("ja","en"),DOMAINS):
+        documents=[]
         for path in (*PATHS,UCP,"/robots.txt","/","/pages/access","/pages/visit-reservation"):
             try:
                 code,headers,b=request("https://"+host+path)
@@ -173,6 +211,7 @@ def verify(expected=None, questions=False, strict=False, booking=False):
                 cache=headers.get("Cache-Control","")
                 flags=[]
                 if path in PATHS:
+                    documents.append(s)
                     match=mime==("text/markdown" if path==PATHS[0] else "text/plain")
                     valid &= mime in {"text/markdown","text/plain"} and "{{ agents." not in s and "{%" not in s
                     for key,term in [("brand","CONTÉVANOU"),("map",MAP),("ja","代々木"),("en","Sangubashi"),("booking","/pages/visit-reservation")]:
@@ -190,8 +229,16 @@ def verify(expected=None, questions=False, strict=False, booking=False):
                     valid &= mime in ("application/json","application/ucp+json")
                     if valid:
                         endpoints[lang]=discover(b)
+                        version=json.loads(b)["ucp"]["version"]
+                        versions.add((endpoints[lang],version))
+                        if expected or strict:
+                            valid &= len(documents)==len(PATHS) and all(
+                                "UCP "+version+" · https://"+host+UCP in doc and
+                                "Ask MCP · ask_business · "+endpoints[lang] in doc for doc in documents)
                 elif path=="/robots.txt":
                     valid &= mime=="text/plain" and "user-agent:" in s.lower()
+                    if expected or strict:
+                        check_robots(s,host,(*PATHS,UCP,"/sitemap.xml","/pages/visit-reservation"))
                 else:
                     valid &= mime=="text/html" and ("コントワーヌ" in s or "CONTÉVANOU" in s)
                 print("CHECK",lang,path,code,mime,len(b),digest,"ok" if valid else "failed","etag",bool(headers.get("ETag")),"cache",re.sub(r"[^a-zA-Z0-9,= -]","",cache)[:65],"missing",flags,flush=True)
@@ -200,6 +247,9 @@ def verify(expected=None, questions=False, strict=False, booking=False):
                 print("CHECK",lang,path,type(e).__name__)
                 ok=False
             time.sleep(.6)
+    if len(versions)!=1 or len(endpoints)!=2:
+        print("CHECK bilingual UCP endpoint or version mismatch")
+        return False
     if questions:
         for lang,endpoint in endpoints.items():
             try:

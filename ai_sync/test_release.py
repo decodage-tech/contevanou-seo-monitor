@@ -5,10 +5,11 @@ from ipaddress import ip_network
 import copy
 import json
 from build import build, scrub, safe_url, prepare, fetch_facts
-from cloud import Abort, as_json
+from cloud import Abort, as_json, log_deployment
+from discovery import SUPPLEMENT, StoreRobots, check_robots
 from monitor import match
 from release import promote, parse_manifest
-from verify import DOMAINS, SHOP, UA, ask, QUESTIONS
+from verify import DOMAINS, SHOP, UA, ask, QUESTIONS, check_sources, review_answer, mcp
 
 def row(i):
     return dict(published="true",category=None,source="manual",
@@ -61,8 +62,61 @@ class Checks(TestCase):
                 content=files[host+path].decode()
                 self.assertIn("Tokyo watch shopping guide" if host==DOMAINS[1] else "訪日旅行者向け時計購入ガイド",content)
                 self.assertIn("https://"+host+"/pages/visit-reservation",content)
+                for suffix in ("/robots.txt","/sitemap.xml","/pages/shipping","/pages/refund-returns"):
+                    self.assertIn("https://"+host+suffix,content)
+                self.assertEqual(content.count(SUPPLEMENT),1)
         self.assertEqual(manifest["count"],600)
         self.assertIn("https://en.contevanou.com/pages/japan-tax-free-watch-jewelry-dealer",links)
+    def test_discovery_and_robots(self):
+        info={h:["https://"+SHOP+"/api/ucp/mcp","2026-08-25"] for h in DOMAINS}
+        info[DOMAINS[1]][1]="2026-04-08"
+        with self.assertRaisesRegex(Abort,"UCP"):
+            build([row(i) for i in range(600)],info)
+        text=("User-agent: *\nAllow: /\nUser-agent: GPTBot\nDisallow: /\n"
+              "User-agent: *\nDisallow: /policies/\nAllow: /policies/privacy-policy$\n"
+              "Sitemap: https://www.contevanou.com/sitemap.xml\n")
+        policy=StoreRobots(text)
+        self.assertTrue(policy.can_fetch("Googlebot","/policies/privacy-policy"))
+        self.assertFalse(policy.can_fetch("Googlebot","/policies/privacy-policy/extra"))
+        self.assertFalse(policy.can_fetch("GPTBot","/agents.md"))
+        check_robots(text,DOMAINS[0],["/llms.txt"])
+        for addon in ["Disallow: /llms*.txt","User-agent: OAI-SearchBot\nDisallow: /",
+                      "Sitemap: https://www.contevanou.com/sitemap-supplement.xml"]:
+            with self.subTest(addon=addon),self.assertRaises(ValueError):
+                check_robots(text+addon,DOMAINS[0],["/llms.txt"])
+    def test_local_facts_are_reused_without_overwriting_other_language(self):
+        rows=[row(i) for i in range(600)]
+        rows[1].update(title="新宿・初台で腕時計の電池交換はいくらですか？",
+                       answer="電池交換は日本ブランド1,100円、外国ブランド1,650円です。")
+        self.assertEqual(next(r for q,a,r in prepare(rows) if q==rows[1]["title"]), json.loads(rows[1]["refs"]))
+        _,files,_=build(rows,{h:["https://"+SHOP+"/api/ucp/mcp","2026-08-25"] for h in DOMAINS})
+        self.assertIn(rows[1]["answer"],files[DOMAINS[0]+"/llms.txt"].decode())
+        self.assertNotIn(rows[1]["answer"],files[DOMAINS[1]+"/llms.txt"].decode())
+        self.assertIn("参照 · https://www.contevanou.com/collections/battery-replacement",
+                      files[DOMAINS[0]+"/agents.md"].decode())
+    def test_ask_requires_published_facts_and_no_structured_errors(self):
+        topics={q[0]:q for q in QUESTIONS}
+        ok="Please contact us within three calendar days, counting the delivery date as day one."
+        heading="## ご質問と回答 · Questions and answers (1)\n\n"
+        example="### Return deadline\n\n"+ok
+        self.assertFalse(check_sources(example+"\n\n"+heading+"### An FAQ\n\nUnknown","en",[topics["returns"]]))
+        self.assertTrue(check_sources(heading+example,"en",[topics["returns"]]))
+        prices="Battery replacement is JPY 1,100 for Japanese-brand watches and JPY 1,650 for foreign-brand watches."
+        self.assertFalse(review_answer(prices,"en",topics["battery"][3],"battery"))
+        for topic,bad in (("returns",ok+" Or within 7 days."),("shipping","We ship worldwide. Japan only."),
+                          ("battery","Battery replacement is 1,650 for Japanese watches and 1,100 for foreign watches.")):
+            self.assertTrue(review_answer(bad,"en",topics[topic][3],topic))
+        response={"id":2,"result":{"structuredContent":{"errors":[{}],"answer":{"plain":ok}}}}
+        with patch("verify.request",return_value=(200,{},as_json(response))),self.assertRaises(ValueError):
+            mcp("https://"+SHOP+"/api/ucp/mcp",2,"Deadline?","en")
+    def test_report_only_active_deployment(self):
+        uid="01234567-1234-5678-9abc-123456789abc"
+        active={"versions":[{"version_id":uid,"percentage":100}]}
+        with patch("cloud.Cloud.call",return_value={"deployments":[active,{}]}) as api,patch("builtins.print") as log:
+            from cloud import Cloud
+            log_deployment(Cloud.__new__(Cloud),"/workers/scripts/example")
+            api.assert_called_once_with("live deployment","/workers/scripts/example/deployments")
+            log.assert_called_once_with("WORKER","example",uid,"traffic",100)
     def test_cursor(self):
         item={k:{"value":v} for k,v in row(0).items()}
         def reply(last):

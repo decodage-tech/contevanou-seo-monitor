@@ -10,6 +10,7 @@ from urllib.parse import urlsplit, parse_qs, urlencode
 from cloud import check, as_json
 from sources import storefront, BRAND_SOURCES, POLICY_SOURCES
 from verify import DOMAINS, MAP, PATHS, SHOP, request, sha, utf8
+from discovery import SUPPLEMENT
 
 ROOT=Path(__file__).resolve().parent
 QUERY=(ROOT/"facts.graphql").read_text(encoding="utf-8")
@@ -47,10 +48,17 @@ SERVICE="""対象となる訪日のお客様には店頭で免税手続きをご
 
 Eligible international visitors can ask about tax-free shopping in store. We also welcome enquiries about battery replacement, overhauls, straps and bracelet sizing. Estimates and turnaround times depend on the watch, its condition and parts availability."""
 DIRECTORY=("pages/watch-collection","pages/faq","pages/japan-tax-free-watch-jewelry-dealer",
+           "pages/shipping","pages/refund-returns",
            "collections/battery-replacement","collections/collections-minase","collections/trilobe",
            "collections/collections-czapek","collections/orient-star")
 LABELS=("時計ブランド一覧 · Watch brands","よくあるご質問 · FAQ","免税のご案内 · Tax-free shopping",
-        "電池交換・メンテナンス · Service","MINASE","TRILOBE","CZAPEK","ORIENT STAR")
+        "国内配送 · Shipping within Japan","返品・交換のご連絡 · Reporting a problem with an order",
+        "電池交換・メンテナンス · Battery replacement and watch service","MINASE","TRILOBE","CZAPEK","ORIENT STAR")
+LOCAL_SERVICE=re.compile(r"^新宿・初台(?:で腕時計の電池交換|・参宮橋周辺で腕時計の修理)|"
+                         r"^How much does a watch battery replacement cost near Shinjuku|"
+                         r"^Where can I get a watch repaired or a battery replaced near Shinjuku", re.I)
+RETURN_TITLES=("国内通販商品の返品・交換の連絡期限は？",
+               "What is the deadline for reporting a problem with a domestic online order?")
 FEATURE=re.compile(r"^東京で.{0,15}(?:正規販売店|腕時計を購入|プレステージ)|^Where can I (?:find an authorized|buy or try on|find an ORIENT)|"
                    r"^コントワーヌの来店予約|^How do I book a visit|^コントワーヌの営業時間|^What are the opening hours|"
                    r"^海外からの旅行者|^Can international visitors shop tax-free|^新宿駅からコントワーヌ|^How do I walk to CONT|"
@@ -146,8 +154,7 @@ def prepare(rows):
         check("\n" not in title and len(title)<350 and not URL.search(title),"bad title")
         answer=scrub(row["answer"])
         answer=re.split(FOOTERS,answer,maxsplit=1)[0].strip()
-        if title in ("国内通販商品の返品・交換の連絡期限は？",
-                     "What is the deadline for reporting a problem with a domestic online order?"):
+        if title in RETURN_TITLES:
             check(not re.search(r"(?<!\d)[27]日以内|\b(?:two|seven|2|7) (?:calendar )?days\b",answer,re.I),
                   "obsolete domestic return notification deadline")
         check(5<=len(answer)<=4000,"empty or excessive answer")
@@ -165,6 +172,11 @@ def article(item):
     title,answer,refs=item
     extra=[u for u in refs if u not in answer and u!=MAP and
            not u.endswith(("/pages/access","/pages/visit-reservation","/pages/inquiry"))]
+    # Enrich only the rendered article. Keep the sealed source rows unchanged.
+    if LOCAL_SERVICE.search(title):
+        service="https://"+DOMAINS[0 if JA.search(title) else 1]+"/collections/battery-replacement"
+        if service not in extra and service not in answer:
+            extra.append(service)
     if not any("contevanou.com/" in u for u in [answer]+extra):
         extra.insert(0,next(u for u in refs if storefront(u)))
     label="参照" if JA.search(title) else "Sources"
@@ -313,7 +325,7 @@ VISITOR_INTENTS=[
         "Online shipping is limited to Japan. International visitors planning a purchase during their stay should discuss in-store purchase or eligible domestic delivery arrangements with the boutique.",
         "オンライン配送は日本国内のみです。訪日中の購入を予定される方は店頭購入または国内配送の可否を店舗へご相談ください。",
         [
-            "pages/faq",
+            "pages/shipping",
             "pages/inquiry"
         ]
     ]
@@ -338,6 +350,7 @@ def visitor_section(base,ja,compact=False,existing=()):
 
 def build(rows,discovery):
     facts=prepare(rows)
+    check(discovery[DOMAINS[0]]==discovery[DOMAINS[1]],"UCP endpoint or version differs by language")
     files={}
     links={u for _,a,r in facts for u in list(r)+URL.findall(a) if storefront(u) or u in BRAND_SOURCES}
     for h in DOMAINS:
@@ -346,7 +359,7 @@ def build(rows,discovery):
         a,b=(IDENTITY,ENGLISH) if ja else (ENGLISH,IDENTITY)
         header="# CONTÉVANOU | 時計宝飾正規代理店 コントワーヌ\n\n"+a+"\n\n"+b+"\n\n[Google Maps]("+MAP+")"
         directory="## 公式情報 · Official sources\n\n"+"\n".join(
-            "- ["+name+"]("+base+"/"+path+")" for name,path in zip(LABELS,DIRECTORY))
+            "- ["+name+"]("+base+"/"+path+")" for name,path in zip(LABELS,DIRECTORY,strict=True))
         for path in DIRECTORY:
             links.add(base+"/"+path)
         for page in ("access","inquiry","visit-reservation"):
@@ -356,18 +369,26 @@ def build(rows,discovery):
               "\n\n## 店舗への質問 · Ask the boutique\n\n"+
               "\n".join("- "+v for v in (base+"/agents.md",base+"/llms-full.txt",base+"/llms.txt",
               "UCP "+version+" · "+base+"/.well-known/ucp","Ask MCP · ask_business · "+endpoint,
-              base+"/sitemap.xml"))+"\n\n")
+              base+"/robots.txt",base+"/sitemap.xml",SUPPLEMENT))+"\n\n")
         for _,_,_,_,paths in VISITOR_INTENTS:
             links.update(base+"/"+p for p in paths)
         visitor=visitor_section(base,ja,existing=facts)
         visitor_index=visitor_section(base,ja,compact=True)
         ordered=sorted(facts,key=lambda x:(bool(JA.search(x[0]))!=ja,any('/products/' in u for u in x[2])))
         guide=header+"\n\n"+visitor+info+"## よくあるご質問 · Selected questions\n\n"
-        guide+="\n\n".join(article(item) for item in ordered if FEATURE.search(item[0]) and
+        guide+="\n\n".join(article(item) for item in ordered if
+                          (FEATURE.search(item[0]) or LOCAL_SERVICE.search(item[0]) or item[0] in RETURN_TITLES) and
                           not any("/products/" in u for u in item[2]))
         full=header+"\n\n"+visitor+info+"## ご質問と回答 · Questions and answers ("+str(len(facts))+")\n\n"
         full+="\n\n".join(article(item) for item in ordered)
         index=header+"\n\n"+visitor_index+info.rstrip()
+        # Reuse the current local-language answers, so fees and deadlines are
+        # never independently maintained in the short index.
+        selected=[article(item) for item in ordered if bool(JA.search(item[0]))==ja and
+                  (item[0] in RETURN_TITLES or LOCAL_SERVICE.search(item[0]))]
+        if selected:
+            index+="\n\n"+("## 時計修理とご購入後のご相談" if ja else "## Watch service and order support")
+            index+="\n\n"+"\n\n".join(selected)
         for path,body in zip(PATHS,(guide,index,full)):
             data=(body.strip()+"\n").encode()
             check(1000<len(data)<1_900_000 and "CONTÉVANOU" in utf8(data) and MAP in body,"bad output")

@@ -5,7 +5,8 @@ import re
 import time
 import urllib.parse
 import xml.etree.ElementTree as ET
-from verify import DOMAINS, MAP, UCP, discover, request, sha
+from verify import DOMAINS, MAP, PATHS, UCP, discover, request, sha
+from discovery import check_robots
 
 NETWORKS={
     "OAI-SearchBot":"https://openai.com/searchbot.json",
@@ -80,8 +81,12 @@ def validate_links(urls):
 def origin_info():
     info={}
     for h in DOMAINS:
-        code,_,b=request("https://"+h+UCP)
-        if code!=200:
+        code,headers,b=request("https://"+h+"/robots.txt")
+        if code!=200 or headers.get_content_type()!="text/plain":
+            raise ValueError("robots unavailable")
+        check_robots(b.decode("utf-8"),h,(*PATHS,UCP,"/sitemap.xml","/pages/visit-reservation"))
+        code,headers,b=request("https://"+h+UCP)
+        if code!=200 or headers.get_content_type() not in ("application/json","application/ucp+json"):
             raise ValueError("discovery failed")
         endpoint=discover(b)
         version=json.loads(b)["ucp"]["version"]
