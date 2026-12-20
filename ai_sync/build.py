@@ -66,6 +66,9 @@ def token():
     check(code==200,"Shopify grant HTTP "+str(code))
     js=json.loads(b)
     check(set(js["scope"].split(","))=={"read_metaobjects"},"unexpected Shopify scopes")
+    ttl=js.get("expires_in")
+    check(type(ttl) is int and ttl>17*60,"Shopify token lifetime insufficient for release")
+    print("SOURCE Shopify token lifetime (seconds)",ttl)
     return js["access_token"]
 
 def fetch_facts(key):
