@@ -47,6 +47,27 @@ class Tests(unittest.TestCase):
             with self.assertRaises(Abort):
                 xml_tree(bad,"urlset")
         self.assertEqual(escapes("/blogs/%e3%83%8b"),"/blogs/%E3%83%8B")
+    def test_discovery(self):
+        host="https://"+DOMAINS[0]
+        for bad in ("//other.com/products/a","/account/x","/products/x?secret=1",
+                    "/products/a%2fb","/products/a/b","https://reserve.contevanou.com/pages/x"):
+            self.assertIsNone(link(host,bad))
+        def get(url):
+            if url.endswith("robots.txt"):
+                return b"User-agent: *\nAllow: /",{"Content-Type":"text/plain"}
+            return b'<a href="/products/new">new</a><a href="/pages/new">new</a>',{"Content-Type":"text/html"}
+        self.assertEqual(len(discover_links(set(),get,{})),4)
+    def test_translated_path(self):
+        a,b=["https://"+h+"/pages/"+p for h,p in zip(DOMAINS,("index-ja","index-en"))]
+        html=f'<link rel="canonical" href="{a}"><link rel="alternate" hreflang="ja-JP" href="{a}"><link rel="alternate" hreflang="en" href="{b}">'
+        def get(url):
+            if url.endswith("robots.txt"):
+                return b"User-agent: *\nAllow: /",{"Content-Type":"text/plain"}
+            return html.encode(),{"Content-Type":"text/html"}
+        found=set()
+        self.assertTrue(eligible(a,get,{},found)[0])
+        self.assertEqual(found,{a,b})
+        self.assertFalse(eligible(b,get)[0])
     def test_noindex(self):
         for tag in ('robots','googlebot'):
             head=Head()

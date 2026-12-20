@@ -8,6 +8,7 @@ import xml.etree.ElementTree as ET
 from verify import DOMAINS, MAP, UCP, discover, request, sha
 
 NETWORKS={
+    "GPTBot":"https://openai.com/gptbot.json",
     "OAI-SearchBot":"https://openai.com/searchbot.json",
     "ChatGPT-User":"https://openai.com/chatgpt-user.json",
     "Googlebot":"https://developers.google.com/static/crawling/ipranges/common-crawlers.json",

@@ -149,6 +149,8 @@ def prepare(rows):
         facts[key]=item
     jp=sum(bool(JA.search(q)) for q,a,r in facts.values())
     check(len(facts)>=600 and min(jp,len(facts)-jp)>=270,"FAQ count below bilingual baseline")
+    print("FAQ normalized",len(facts),"ja",jp,"en",len(facts)-jp,
+          "booking refs",sum("/pages/visit-reservation" in a+str(r) for q,a,r in facts.values()))
     return [facts[k] for k in sorted(facts)]
 
 def article(item):
