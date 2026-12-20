@@ -143,6 +143,10 @@ def prepare(rows):
         check("\n" not in title and len(title)<350 and not URL.search(title),"bad title")
         answer=scrub(row["answer"])
         answer=re.split(FOOTERS,answer,maxsplit=1)[0].strip()
+        if title in ("国内通販商品の返品・交換の連絡期限は？",
+                     "What is the deadline for reporting a problem with a domestic online order?"):
+            check(not re.search(r"(?<!\d)[27]日以内|\b(?:two|seven|2|7) (?:calendar )?days\b",answer,re.I),
+                  "obsolete domestic return notification deadline")
         check(5<=len(answer)<=4000,"empty or excessive answer")
         refs=list(dict.fromkeys(safe_url(u) for u in json.loads(row["refs"])))
         check(1<=len(refs)<=20 and any(storefront(u) for u in refs),"missing official reference")
