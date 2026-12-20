@@ -1,0 +1,39 @@
+name: CONTÉVANOU XML receiver
+on:
+  pull_request:
+    branches: [main]
+    paths: ['xml/**', '.github/workflows/xml-receiver.yml']
+  push:
+    branches: [main]
+    paths: ['xml/**', '.github/workflows/xml-receiver.yml']
+  workflow_dispatch:
+  workflow_run:
+    workflows: ['CONTÉVANOU KB release']
+    types: [completed]
+    branches: [main]
+permissions:
+  contents: read
+concurrency:
+  group: contevanou-sitemap-supplement-${{ github.event_name == 'pull_request' && github.run_id || 'release' }}
+  cancel-in-progress: false
+jobs:
+  verify:
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.event == 'schedule'
+    runs-on: ubuntu-latest
+    timeout-minutes: 16
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Test XML integrity and previous generation recovery
+        run: |
+          node xml/test_receiver.mjs
+          python3 xml/test_publish.py
+      - name: Verify both live Shopify trees without credentials
+        if: github.event_name == 'pull_request'
+        run: python3 -u xml/publish.py preview
+      - name: Publish verified changes only to the bound sitemap namespace
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && github.repository == 'decodage-tech/contevanou-seo-monitor'
+        env:
+          CF_AI: ${{ secrets.CONTEVANOU_AI_CF_TOKEN }}
+        run: python3 -u xml/publish.py publish
