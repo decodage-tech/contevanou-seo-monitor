@@ -111,6 +111,17 @@ def sync(c,prepared=False):
     if not changed:
         check(check_http(m),"live content drift")
     check(c.read("ai:current")==as_json(m),"published pointer drift")
+    record_receipt(m)
+
+def record_receipt(m):
+    # Never attach source rows or credentials to a public Actions run.
+    import os
+    from pathlib import Path
+    if os.environ.get("GITHUB_ACTIONS") == "true":
+        digest = sha(as_json(m))
+        (Path(os.environ["RUNNER_TEMP"]) / "release.sha256").write_text(digest+"\n")
+        with open(os.environ["GITHUB_OUTPUT"], "a") as out:
+            print("release="+digest, file=out)
 
 if __name__=="__main__":
     try:

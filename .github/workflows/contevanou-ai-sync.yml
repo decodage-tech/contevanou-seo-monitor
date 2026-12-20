@@ -43,6 +43,7 @@ jobs:
         env:
           CF_AI: ${{ secrets.CONTEVANOU_AI_CF_TOKEN }}
           INPUT_KEY: ${{ secrets.CONTEVANOU_AI_INPUT_KEY }}
+        id: prepared
         run: python3 ai_sync/release.py prepared
       - name: Release directly from the store with read_metaobjects
         if: steps.source.outputs.direct == 'true'
@@ -50,7 +51,15 @@ jobs:
           CF_AI: ${{ secrets.CONTEVANOU_AI_CF_TOKEN }}
           SHOP_ID: ${{ secrets.CONTEVANOU_AI_SHOPIFY_CLIENT_ID }}
           SHOP_SECRET: ${{ secrets.CONTEVANOU_AI_SHOPIFY_CLIENT_SECRET }}
+        id: sync
         run: python3 ai_sync/release.py sync
+      - name: Record only the verified release digest
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          path: ${{ runner.temp }}/release.sha256
+          name: verified-${{ github.run_attempt }}-${{ steps.sync.outputs.release || steps.prepared.outputs.release }}
+          if-no-files-found: error
+          retention-days: 2
       - name: Verify existing publication on source failure
         if: failure()
         env:
