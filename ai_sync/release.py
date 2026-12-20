@@ -60,6 +60,8 @@ def promote(c,m,files,old,bootstrap=False):
     validate_staged(c,m)
     check(c.read("ai:current",True)==old,"concurrent pointer change")
     c.write("ai:previous",old or new)
+    check(c.read("ai:previous")== (old or new),"prior manifest unavailable")
+    print("ROLLBACK verified manifest",sha(old or new))
     check(c.read("ai:current",True)==old,"release changed during validation")
     try:
         c.write("ai:current",new)
@@ -105,12 +107,18 @@ def sync(c,prepared=False):
     discovery=origin_info()
     m,files,urls=build(rows,discovery)
     validate(m,urls)
+    for h in DOMAINS:
+        previous=c.read("ai:file:"+parse_manifest(old)["files"][h+"/llms-full.txt"])
+        marker="## 公開商品・ブランド・記事・店舗情報"
+        prior=previous.decode().partition(marker)[2].count("\n- https://")
+        check(len(discovery[h][2])>=prior*.95,"abnormal catalog decrease")
     if not prepared:
         check(build(fetch_facts(key),discovery)[0]==m,"source changed during sync")
     changed=promote(c,m,files,old)
     if not changed:
         check(check_http(m),"live content drift")
     check(c.read("ai:current")==as_json(m),"published pointer drift")
+    print("VERIFIED",sha(as_json(m)),"changed",changed,"UTC",time.strftime("%Y-%m-%dT%H:%M:%SZ",time.gmtime()))
     record_receipt(m)
 
 def record_receipt(m):

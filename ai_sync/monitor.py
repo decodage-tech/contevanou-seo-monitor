@@ -11,7 +11,7 @@ from sources import NETWORKS, ranges
 from verify import DOMAINS, PATHS, UCP, request, UA
 
 NAMES=(*NETWORKS,"Claude-SearchBot")
-BOT_PATTERN="OAI-SearchBot|ChatGPT-User|Googlebot|[Bb]ingbot|PerplexityBot|Claude-SearchBot"
+BOT_PATTERN="GPTBot|OAI-SearchBot|ChatGPT-User|Googlebot|[Bb]ingbot|PerplexityBot|Claude-SearchBot"
 GMT9=timezone(timedelta(hours=9))
 SPECIAL=(*PATHS,UCP,"/robots.txt")
 WAF="""query Blocks($zoneTag: string, $filter: FirewallEventsAdaptiveFilter_InputObject) {

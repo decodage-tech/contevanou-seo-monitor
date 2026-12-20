@@ -5,7 +5,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from html.parser import HTMLParser
 from pathlib import Path
-from urllib.parse import quote, unquote, urlsplit
+from urllib.parse import quote, unquote, urlsplit, urljoin
 from urllib.robotparser import RobotFileParser
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "ai_sync"))
 from verify import request, sha, DOMAINS
@@ -20,12 +20,18 @@ KINDS = {"agentic_discovery","products","collections","articles","blogs","pages"
 START = '<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n'
 
 
+class Gone(Abort):
+    pass
+
+
 def fetch(url):
     for n in range(3):
         try:
             c,h,b = request(url, limit=50_000_000)
             if c == 200:
                 return b,h
+            if c in (301,308,404,410):
+                raise Gone("permanent HTTP status " + str(c))
             if c not in (429,500,502,503,504):
                 break
         except OSError:
@@ -71,7 +77,7 @@ def standard(host, retrieve):
             normalized = prefix + quote(unquote(a.path,errors="strict"),safe="/~")
             check(normalized not in urls, "duplicate standard URL")
             urls.add(normalized)
-    check(KINDS.issubset(kinds) and len(urls)>=550, "standard tree incomplete")
+    check(KINDS.issubset(kinds) and 550<=len(urls)<=100000, "standard tree incomplete")
     print("STANDARD",host,"children",len(files),"unique",len(urls),"locSHA",sha("\n".join(sorted(urls)).encode()))
     return urls
 
@@ -81,28 +87,86 @@ def escapes(u):
 
 
 class Head(HTMLParser):
-    def __init__(self): super().__init__(); self.canon=[]; self.noindex=False; self.locales=set()
+    def __init__(self): super().__init__(); self.canon=[]; self.noindex=False; self.locales=set(); self.links=set()
     def handle_starttag(self, tag, attrs):
         a=dict(attrs)
+        if tag=="a" and a.get("href"):
+            self.links.add(a["href"])
         if tag=='link' and 'alternate' in (a.get('rel') or '').split() and a.get('hreflang'): self.locales.add((a['hreflang'].lower().split('-')[0],escapes(a.get('href'))))
         if tag=='link' and 'canonical' in (a.get('rel') or '').lower().split(): self.canon.append(escapes(a.get('href')))
         if tag=='meta' and (a.get('name') or '').lower() in ('robots','googlebot'):
             if re.search(r'\b(noindex|none)\b', (a.get('content') or '').lower()): self.noindex=True
 
-def eligible(url, retrieve=fetch, robots_cache=None):
-    robots_cache = {} if robots_cache is None else robots_cache
+def allowed(url, retrieve, robots_cache):
     host=urlsplit(url).netloc
+    check(host in DOMAINS,"unknown origin")
     if host not in robots_cache:
-        data,_=retrieve(f'https://{host}/robots.txt')
-        rp=RobotFileParser(); rp.parse(data.decode('utf-8').splitlines()); robots_cache[host]=rp
-    if not robots_cache[host].can_fetch('Googlebot',url): return False,'robots denied'
-    body,headers=retrieve(url)
+        data,headers=retrieve(f'https://{host}/robots.txt')
+        check("text/plain" in headers.get("Content-Type","") and b"user-agent:" in data.lower(),"robots unavailable")
+        rp=RobotFileParser()
+        rp.parse(data.decode('utf-8').splitlines())
+        robots_cache[host]=rp
+    return robots_cache[host].can_fetch('Googlebot',url)
+
+
+def link(base, href):
+    try:
+        p=urlsplit(urljoin(base,href))
+        if p.scheme!="https" or p.netloc not in DOMAINS or p.query or p.fragment:
+            return None
+        path=clean(quote(unquote(p.path,errors="strict"),safe="/~"))
+        if re.search(r"%(?:2f|5c|25|00|3f|23)",p.path,re.I):
+            return None
+        if path.startswith("/pages/avada-") or path.endswith("/example-t-shirt"):
+            return None
+        if not re.fullmatch(r"/(?:(?:pages|products|collections)/[^/]+|blogs/[^/]+(?:/[^/]+)?|policies/[a-z-]+)",path):
+            return None
+        return "https://"+p.netloc+path
+    except (Abort,ValueError):
+        return None
+
+
+def discover_links(standard_set,retrieve,robots):
+    seeds={"https://"+h+"/" for h in DOMAINS}
+    seeds.update(u for u in standard_set if re.fullmatch(r"/blogs/[^/]+",urlsplit(u).path))
+    check(len(seeds)<=40,"discovery budget")
+    found=set()
+    for url in sorted(seeds):
+        if not allowed(url,retrieve,robots):
+            continue
+        if retrieve is fetch:
+            time.sleep(1)
+        body,headers=retrieve(url)
+        check("text/html" in headers.get("Content-Type","") and len(body)<8000000,"seed unavailable")
+        page=Head()
+        page.feed(body.decode("utf-8"))
+        check(page.links,"empty discovery page")
+        found.update(u for href in page.links if (u:=link(url,href)))
+        check(len(found)<=20000,"discovery overflow")
+    print("DISCOVERY seeds",len(seeds),"unique",len(found),"outside standard",len(found-standard_set))
+    return found
+
+
+def eligible(url, retrieve=fetch, robots_cache=None, alternates=None):
+    robots_cache = {} if robots_cache is None else robots_cache
+    if not allowed(url,retrieve,robots_cache): return False,'robots denied'
+    try:
+        body,headers=retrieve(url)
+    except Gone as e:
+        return False,str(e)
     if 'text/html' not in headers.get('Content-Type','').lower(): return False,'non-HTML'
     if re.search(r'\b(noindex|none)\b',','.join(headers.get_all('X-Robots-Tag',[]) if hasattr(headers,'get_all') else [headers.get('X-Robots-Tag','')]).lower()): return False,'X-Robots-Tag'
     p=Head(); p.feed(body.decode('utf-8',errors='strict'))
-    if p.noindex or p.canon!=[url]: return False,'noindex or canonical mismatch'
+    if p.noindex: return False,"noindex"
+    if len(p.canon)!=1 or not link(url,p.canon[0]): return False,"invalid canonical"
+    if p.canon!=[url]: return False,"canonical mismatch"
     for locale, domain in zip(("ja","en"),DOMAINS):
-        if (locale,"https://"+domain+urlsplit(url).path) not in p.locales: return False,'alternate mismatch'
+        targets={link(url,v) for lang,v in p.locales if lang==locale}
+        if len(targets)!=1: return False,"alternate mismatch"
+        target=targets.pop()
+        if not target or urlsplit(target).netloc!=domain: return False,"alternate origin"
+        if domain==urlsplit(url).netloc and target!=url: return False,"alternate self"
+        if alternates is not None: alternates.add(target)
     return True,'eligible'
 
 
@@ -119,29 +183,58 @@ def public_state(retrieve=fetch):
 def build(retrieve=fetch, paths=None):
     if paths is None:
         paths = json.loads(INPUT.read_text())
-    check(type(paths) is list and 0<len(paths)<=500 and len(set(paths))==len(paths),"candidate set")
+    check(type(paths) is list and 0<len(paths)<=10000 and len(set(paths))==len(paths),"candidate set")
     before, live, status, receiver = public_state(retrieve)
     with ThreadPoolExecutor(2) as pool:
         a,b = pool.map(lambda h: standard(h,retrieve),DOMAINS)
     check(not a.intersection(b),"mixed domains")
     standard_set = a | b
     urls = {"https://"+h+clean(p) for h in DOMAINS for p in paths}
-    check(live <= (urls | standard_set), "unexpected loss of live URL")
+    for u in live:
+        check(link(u,u)==u,"invalid live URL")
     chosen, robots = set(), {}
-    def audit(url):
-        return url,eligible(url,retrieve,robots)
-    with ThreadPoolExecutor(2) as pool:
-        results = list(pool.map(audit,sorted(urls - standard_set)))
-    for url,(ok,why) in results:
-        if not ok:
-            check(url not in live, "live URL failed eligibility")
-            print("EXCLUDED",url,why)
-            continue
-        chosen.add(url)
-    check(all(any(u.startswith("https://"+h+"/") for u in chosen) for h in DOMAINS),"empty locale")
-    check(not chosen.intersection(standard_set) and (live - chosen) <= standard_set, "unexpected removal")
+    discovered=discover_links(standard_set,retrieve,robots)
+    pending=(urls | live | discovered) - standard_set
+    print("AUTO additional",len(pending-urls-live),"pending",len(pending))
+    checked=set()
+    removed=set()
+    while pending:
+        check(len(checked | pending)<=300,"too many missing URLs")
+        batch=sorted(pending)[:25]
+        for url in batch:
+            pending.remove(url)
+            checked.add(url)
+            alt=set()
+            if retrieve is fetch:
+                time.sleep(1)
+            ok,why=eligible(url,retrieve,robots,alt)
+            if not ok:
+                if url in live:
+                    check(why.startswith("permanent HTTP") or why in ("X-Robots-Tag","noindex","canonical mismatch","robots denied"),"ambiguous live change")
+                    if retrieve is fetch:
+                        time.sleep(3)
+                    check(eligible(url,retrieve,{})==(False,why),"inconsistent removal")
+                    removed.add(url)
+                print("EXCLUDED",sha(url.encode())[:12],why)
+                continue
+            chosen.add(url)
+            pending.update(alt-standard_set-checked)
+    check(not chosen.intersection(standard_set) and (live-chosen)<=standard_set|removed,"unexpected removal")
+    check(len(removed)<=max(2,len(live)//5),"abnormal removals")
+    for h in DOMAINS:
+        booking="https://"+h+"/pages/visit-reservation"
+        check(booking in chosen|standard_set,"booking missing")
+        if booking in standard_set:
+            check(eligible(booking,retrieve,robots)[0],"booking not indexable")
+        print("BOOKING",h,"standard" if booking in standard_set else "supplement")
+    if not chosen:
+        check(live<=standard_set,"unconfirmed empty supplement")
+        print("NO_SUPPLEMENT_NEEDED all live URLs migrated; receiver v1 cannot serve empty XML")
+        return before,status,receiver,None
+    check(all(any(u.startswith("https://"+h+"/") for u in chosen) for h in DOMAINS),"receiver v1 requires both hosts")
     xml = (START+"".join("  <url>\n    <loc>"+u+"</loc>\n  </url>\n" for u in sorted(chosen))+"</urlset>").encode()
     check(len(xml)<900000 and len(xml_tree(xml,"urlset"))==len(chosen),"result")
+    print("XML verified unique",len(standard_set)+len(chosen),"duplicates",0,"previous SHA",sha(before),"previous UTC",status.get("updatedAt"))
     print("CANDIDATE",len(chosen),"standard overlaps removed",len(live & standard_set),"SHA",sha(xml))
     for url in sorted(chosen):
         print("LOC",url)
@@ -174,6 +267,7 @@ class Sitemap:
 
 def switch(cloud, state, delay=time.sleep, public=public_state):
     before,meta,receiver,xml = state
+    check(xml is not None,"retire obsolete supplement via receiver upgrade before publication")
     check(receiver=="github-v1","receiver not active")
     legacy = cloud.read("sitemap-supplement.xml")
     source = json.loads(cloud.read("sitemap-supplement.meta"))
@@ -185,6 +279,8 @@ def switch(cloud, state, delay=time.sleep, public=public_state):
         old = json.loads(prior)
         check(old["base"]==sha(legacy) and old["baseUpdatedAt"]==source["updatedAt"] and
               old["current"]["xml"].encode()==before and old["current"]["sha256"]==sha(before),"concurrent or manual change")
+    if prior is not None:
+        check(old["current"]["updatedAt"]==meta["updatedAt"],"timestamp drift")
     if xml==before:
         print("UNCHANGED verified KV writes 0",sha(xml))
         return
@@ -194,6 +290,7 @@ def switch(cloud, state, delay=time.sleep, public=public_state):
     data = as_json(dict(common,current=current,previous=previous))
     check(cloud.read(KEY,True)==prior and cloud.read("sitemap-supplement.xml")==legacy and
           json.loads(cloud.read("sitemap-supplement.meta"))==source,"concurrent edit")
+    check(sha(json.loads(data)["previous"]["xml"].encode())==sha(before),"previous snapshot")
     cloud.put(data)
     try:
         for wait in (3,10,20,35,55,80,105,55):

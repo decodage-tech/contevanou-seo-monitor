@@ -42,6 +42,9 @@ QUESTIONS = [
     ("repairs", "腕時計の修理・アフターサービスは受けられますか？対応内容は？",
      "What watch repairs and after-sales services do you offer?",
      [r"修理|repair|after.sales|maintenance",r"電池|オーバーホール|ベルト|battery|overhaul|strap|bracelet"]),
+    ("battery","時計の電池交換はできますか？公式の案内ページも教えてください。",
+     "Do you offer watch battery replacement? Please include the official service page.",
+     [r"電池|battery",r"交換|replac|chang"]),
     ("visit", "コントワーヌの来店予約の方法と公式予約ページのURLを教えてください。",
      "How can I book a visit to your boutique? Please give the official appointment URL.",
      [r"予約|appoint|book|reserv", r"/pages/visit-reservation"]),
@@ -131,7 +134,7 @@ def ask(endpoint,lang,topics=QUESTIONS):
     print("CHECK",lang,"tools/list HTTP 200 ask_business")
     got=passed=recovered=0
     for i,(topic,ja,en,patterns) in enumerate(topics,2):
-        time.sleep(2)
+        time.sleep(6)
         try:
             for attempt in range(2):
                 if attempt:
@@ -140,6 +143,8 @@ def ask(endpoint,lang,topics=QUESTIONS):
                 if not attempt:
                     got+=1
                 missing=review_answer(s,lang,patterns)
+                if topic=="battery" and not re.search(r"https://(?:www|en)\.contevanou\.com/collections/battery-replacement",s):
+                    missing.append("service URL")
                 # Never publish a raw answer. Record both first-pass and retry evidence.
                 print("ASK" if not attempt else "ASK_RECHECK",lang,topic,"200",len(s),
                       sha(s.encode())[:16],"review",missing,flush=True)
@@ -151,13 +156,13 @@ def ask(endpoint,lang,topics=QUESTIONS):
         except urllib.error.HTTPError as e:
             print("ASK",lang,topic,"HTTP",e.code)
             if e.code in (401,403,429):
-                break
+                raise
         except Exception as e:
             print("ASK",lang,topic,type(e).__name__)
     print("SUMMARY",lang,"responses",got,"matched",passed,"of",len(topics),"after retry",recovered)
     return got==passed==len(topics)
 
-def verify(expected=None, questions=False, strict=False, booking=False):
+def verify(expected=None, questions=False, strict=False, booking=False, coverage=False):
     topics=QUESTIONS[-1:] if booking else QUESTIONS
     ok=True
     endpoints={}
@@ -180,7 +185,7 @@ def verify(expected=None, questions=False, strict=False, booking=False):
                             flags.append(key)
                     if not match:
                         flags.append("type")
-                    if questions and strict and path=="/llms-full.txt":
+                    if (questions or coverage) and strict and path=="/llms-full.txt":
                         valid &= check_sources(s,lang,topics)
                     if expected or strict:
                         valid &= not flags and bool(headers.get("ETag") or cache) and "utf-8" in ct
@@ -204,6 +209,9 @@ def verify(expected=None, questions=False, strict=False, booking=False):
         for lang,endpoint in endpoints.items():
             try:
                 ok &= ask(endpoint,lang,topics)
+            except urllib.error.HTTPError as e:
+                print("ASK",lang,"HTTP",e.code,"stopping requests")
+                return False
             except Exception as e:
                 print("ASK",lang,"tools/list failed",type(e).__name__)
                 ok=False
@@ -212,7 +220,8 @@ def verify(expected=None, questions=False, strict=False, booking=False):
 if __name__=="__main__":
     p=argparse.ArgumentParser()
     p.add_argument("--ask",action="store_true")
+    p.add_argument("--coverage",action="store_true",help="Check published evidence without calling Ask")
     p.add_argument("--strict",action="store_true")
     p.add_argument("--booking",action="store_true")
     a=p.parse_args()
-    sys.exit(0 if verify(questions=a.ask or a.booking,strict=a.strict,booking=a.booking) else 1)
+    sys.exit(0 if verify(questions=a.ask or a.booking,strict=a.strict,booking=a.booking,coverage=a.coverage) else 1)

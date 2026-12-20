@@ -49,6 +49,13 @@ class Checks(TestCase):
                     "https://www.contevanou.com/pages/%2Fadmin"]:
             with self.assertRaises(Abort):
                 safe_url(url)
+    def test_catalog(self):
+        from build import directory_index
+        paths=sorted("/products/item-"+str(i) for i in range(500))
+        self.assertIn("/products/item-1",directory_index(DOMAINS[0],paths))
+        for bad in ("/pages/..","/blogs/post/%2Fsecret","/account/a","/products/a?x=1"):
+            with self.assertRaises(Abort):
+                directory_index(DOMAINS[0],sorted(paths+[bad]))
     def test_cursor(self):
         item={k:{"value":v} for k,v in row(0).items()}
         def reply(last):
@@ -70,6 +77,12 @@ class Checks(TestCase):
                 (("Sorry","Book a visit https://en.contevanou.com/pages/visit-reservation"),True)]:
             with patch("verify.time.sleep"),patch("verify.mcp",side_effect=[None,*answers]):
                 self.assertEqual(ask("","en",QUESTIONS[-1:]),valid)
+    def test_throttling_stops_batch(self):
+        from urllib.error import HTTPError
+        with patch("verify.time.sleep"),patch("verify.mcp",side_effect=[None,HTTPError("faq",429,"limit",{},None)]) as call:
+            with self.assertRaises(HTTPError):
+                ask("","ja")
+            self.assertEqual(call.call_count,2)
     def test_release(self):
         c=Memory()
         a,files,_=snapshot(600)
