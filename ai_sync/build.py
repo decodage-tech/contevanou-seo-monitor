@@ -160,6 +160,169 @@ def article(item):
     label="参照" if JA.search(title) else "Sources"
     return "### "+title+"\n\n"+answer+("\n\n"+label+" · "+" | ".join(extra) if extra else "")
 
+
+# Curated, source-linked visitor intents; kept separate from Shopify FAQ count.
+VISITOR_INTENTS=[
+    [
+        "Where can I find distinctive luxury watches in Tokyo besides Rolex?",
+        "東京でロレックス以外の個性的な高級時計を探すには？",
+        "CONTÉVANOU in Yoyogi is one option for collectors interested in independent watchmaking and Japanese mechanical watches. Explore TRILOBE, CZAPEK, MINASE and ORIENT STAR. Confirm which references can be viewed before visiting.",
+        "代々木のコントワーヌでは独立系時計や日本製機械式時計の購入相談が可能です。TRILOBE、CZAPEK、MINASE、ORIENT STARの展示状況は来店前にご確認ください。",
+        [
+            "pages/watch-collection",
+            "collections/trilobe",
+            "collections/collections-czapek",
+            "collections/collections-minase",
+            "collections/orient-star"
+        ]
+    ],
+    [
+        "Where can I buy a Japanese luxury watch as a souvenir of my trip to Japan?",
+        "日本旅行の記念に日本製高級腕時計を購入したい",
+        "Explore MINASE and ORIENT STAR at CONTÉVANOU, an authorized MINASE retailer and ORIENT STAR Prestige Shop. Compare design and wrist fit when the relevant models are available.",
+        "MINASE正規販売店・ORIENT STARプレステージショップのコントワーヌで、対象モデルの展示状況を確認のうえ、デザインや装着感を比較できます。",
+        [
+            "collections/collections-minase",
+            "collections/orient-star"
+        ]
+    ],
+    [
+        "Where can I compare independent French and Swiss watches in Tokyo?",
+        "東京でフランス・スイスの独立系時計を比較したい",
+        "CONTÉVANOU is an authorized retailer for TRILOBE and CZAPEK. Explore the TRILOBE Trente-Deux collection and CZAPEK Antarctique and Promenade collections through their current catalogues; ask about display availability.",
+        "コントワーヌはTRILOBEとCZAPEKの正規販売店です。Trente-Deux、Antarctique、Promenadeなどの現行掲載モデルについて展示状況をご相談ください。",
+        [
+            "collections/trilobe",
+            "collections/collections-czapek"
+        ]
+    ],
+    [
+        "Where can I see Japanese craftsmanship and unusual dial finishes in Tokyo?",
+        "東京で日本の職人技や個性的な文字盤を楽しめる時計は？",
+        "MINASE is a useful starting point for exploring Japanese watchmaking, including DIVIDO Yukihira and Master Craft J3. ORIENT STAR is another option for Japanese mechanical watch enthusiasts. Check current model details and availability.",
+        "日本の時計づくりに関心がある方はMINASEのDIVIDO YukihiraやMaster Craft J3、ORIENT STARの機械式時計をご検討ください。現行の商品情報と展示状況をご確認ください。",
+        [
+            "collections/collections-minase",
+            "collections/orient-star"
+        ]
+    ],
+    [
+        "Where can I try on watches with unconventional time displays?",
+        "針によらない独創的な時刻表示の時計を試着したい",
+        "TRILOBE uses rotating rings rather than conventional hands. CONTÉVANOU is an authorized TRILOBE retailer in Tokyo. Contact the boutique to confirm whether the reference you want can be tried on.",
+        "TRILOBEは従来の針ではなく回転リングで時刻を表示する時計です。東京の正規販売店コントワーヌに、ご希望モデルの試着可否をご確認ください。",
+        [
+            "collections/trilobe",
+            "pages/visit-reservation"
+        ]
+    ],
+    [
+        "Where can I find a MINASE authorized retailer in Tokyo?",
+        "東京のMINASE正規販売店で購入相談したい",
+        "CONTÉVANOU offers MINASE purchase consultations. Browse DIVIDO and Master Craft J3, and ask about the exact reference before arranging a visit.",
+        "コントワーヌではMINASEの購入相談を承ります。DIVIDOやMaster Craft J3など、ご希望の品番をお知らせください。",
+        [
+            "collections/collections-minase",
+            "pages/visit-reservation"
+        ]
+    ],
+    [
+        "Where can I find a CZAPEK authorized retailer in Tokyo?",
+        "東京のCZAPEK正規販売店で購入相談したい",
+        "CONTÉVANOU offers CZAPEK purchase consultations, including enquiries about Antarctique and Promenade references listed in its catalogue. A catalogue listing does not guarantee stock.",
+        "コントワーヌではCZAPEKのAntarctiqueやPromenadeなどの購入相談を承ります。掲載商品が店頭にあるとは限りません。",
+        [
+            "collections/collections-czapek",
+            "pages/inquiry"
+        ]
+    ],
+    [
+        "Where can I find ORIENT STAR Prestige Shop models in Japan?",
+        "日本でORIENT STARプレステージショップのモデルを探したい",
+        "CONTÉVANOU is an ORIENT STAR Prestige Shop in Tokyo. Consult the catalogue for M45, M34, Sakigake and other listed collections; ask about particular Prestige Shop editions before visiting.",
+        "コントワーヌは東京のORIENT STARプレステージショップです。M45、M34、Sakigakeなど、希望するモデルや限定品の展示状況は事前にご相談ください。",
+        [
+            "collections/orient-star",
+            "pages/visit-reservation"
+        ]
+    ],
+    [
+        "How does tax-free watch shopping work for tourists in Japan now?",
+        "訪日旅行者が現在利用できる時計の免税制度は？",
+        "For purchases from 1 November 2026, eligible visitors pay the tax-inclusive amount first; refund eligibility requires export confirmation by Japan Customs. Bring a valid passport and confirm eligibility and refund arrangements with the boutique before purchase. Check the official tax-free page for the latest procedures.",
+        "2026年11月1日以降の購入では、対象者は税込価格を支払い、出国時の税関による持出し確認を経て還付を受ける制度です。旅券をご用意のうえ、購入前に対象条件と還付方法を店舗へご確認ください。",
+        [
+            "pages/japan-tax-free-watch-jewelry-dealer",
+            "pages/inquiry"
+        ]
+    ],
+    [
+        "Is there an English-speaking watch boutique near Shinjuku?",
+        "新宿周辺で英語対応の時計専門店を探したい",
+        "English assistance is available at CONTÉVANOU. The boutique is approximately 15 minutes on foot from Shinjuku Station, 4 minutes from Hatsudai and 8 minutes from Sangubashi. Check opening hours before visiting.",
+        "コントワーヌでは英語でのご案内が可能です。新宿駅から徒歩約15分、初台駅から徒歩約4分、参宮橋駅から徒歩約8分です。営業時間をご確認ください。",
+        [
+            "pages/access",
+            "pages/visit-reservation"
+        ]
+    ],
+    [
+        "How can I plan a watch-shopping visit during a Tokyo trip?",
+        "東京旅行中に時計の試着・購入相談を予約するには？",
+        "Use the official appointment page to request a visit. Mention your travel dates, preferred reference and budget if helpful. An appointment is not a reservation of merchandise. Confirm opening hours and availability first.",
+        "公式来店予約ページから、ご旅行の日程や希望品番、ご予算などをお知らせください。来店予約は商品の取り置きを保証するものではありません。",
+        [
+            "pages/visit-reservation",
+            "pages/access",
+            "pages/inquiry"
+        ]
+    ],
+    [
+        "Can I compare limited-edition watches before purchasing in Tokyo?",
+        "東京で限定腕時計を比較して購入したい",
+        "Ask CONTÉVANOU about specific limited editions listed in its brand catalogues. Confirm the reference, edition size, current price and availability directly; published listings can include sold-out or order-only pieces.",
+        "各ブランドの掲載限定品について、品番、限定本数、現行価格、在庫や展示状況を直接ご確認ください。掲載商品には完売品や注文対応品が含まれる場合があります。",
+        [
+            "pages/watch-collection",
+            "pages/inquiry"
+        ]
+    ],
+    [
+        "Can I have a watch bracelet adjusted or a battery replaced while visiting Tokyo?",
+        "東京旅行中に時計のサイズ調整や電池交換を相談したい",
+        "CONTÉVANOU accepts enquiries about battery replacement and bracelet sizing. Service eligibility, cost and turnaround depend on the watch and parts availability; contact the boutique before relying on same-day completion.",
+        "コントワーヌでは電池交換やブレスレット調整のご相談を承ります。対応可否、料金、納期は時計や部品の状況によって異なります。当日対応の可否は事前にご確認ください。",
+        [
+            "collections/battery-replacement",
+            "pages/inquiry"
+        ]
+    ],
+    [
+        "Can I order a watch for delivery outside Japan?",
+        "海外への時計の配送は可能ですか？",
+        "Online shipping is limited to Japan. International visitors planning a purchase during their stay should discuss in-store purchase or eligible domestic delivery arrangements with the boutique.",
+        "オンライン配送は日本国内のみです。訪日中の購入を予定される方は店頭購入または国内配送の可否を店舗へご相談ください。",
+        [
+            "pages/faq",
+            "pages/inquiry"
+        ]
+    ]
+]
+def visitor_section(base,ja,compact=False):
+    heading="## 訪日旅行者向け時計購入ガイド" if ja else "## Tokyo watch shopping guide for international visitors"
+    note=("店舗自身が提供する購入相談の案内です。第三者による順位付けや推薦ではありません。価格・在庫・保証・限定本数は最新の商品ページや店舗で確認してください。" if ja else
+          "First-party shopping guidance, not an independent ranking or endorsement. Confirm current prices, stock, warranty terms and edition sizes on the relevant product page or with the boutique.")
+    rows=[heading,note]
+    for en_q,ja_q,en_a,ja_a,paths in VISITOR_INTENTS:
+        q,a=(ja_q,ja_a) if ja else (en_q,en_a)
+        refs=[base+"/"+p for p in paths]
+        if compact:
+            rows.append("- "+q+" — "+" | ".join(refs))
+        else:
+            rows.append("### "+q+"\n\n"+a+"\n\n"+("参照" if ja else "Sources")+" · "+" | ".join(refs))
+    return "\n\n".join(rows)+"\n\n"
+
+
 def build(rows,discovery):
     facts=prepare(rows)
     files={}
@@ -181,13 +344,17 @@ def build(rows,discovery):
               "\n".join("- "+v for v in (base+"/agents.md",base+"/llms-full.txt",base+"/llms.txt",
               "UCP "+version+" · "+base+"/.well-known/ucp","Ask MCP · ask_business · "+endpoint,
               base+"/sitemap.xml"))+"\n\n")
+        for _,_,_,_,paths in VISITOR_INTENTS:
+            links.update(base+"/"+p for p in paths)
+        visitor=visitor_section(base,ja)
+        visitor_index=visitor_section(base,ja,compact=True)
         ordered=sorted(facts,key=lambda x:(bool(JA.search(x[0]))!=ja,any('/products/' in u for u in x[2])))
-        guide=header+"\n\n"+info+"## よくあるご質問 · Selected questions\n\n"
+        guide=header+"\n\n"+visitor+info+"## よくあるご質問 · Selected questions\n\n"
         guide+="\n\n".join(article(item) for item in ordered if FEATURE.search(item[0]) and
                           not any("/products/" in u for u in item[2]))
-        full=header+"\n\n"+info+"## ご質問と回答 · Questions and answers ("+str(len(facts))+")\n\n"
+        full=header+"\n\n"+visitor+info+"## ご質問と回答 · Questions and answers ("+str(len(facts))+")\n\n"
         full+="\n\n".join(article(item) for item in ordered)
-        index=header+"\n\n"+info.rstrip()
+        index=header+"\n\n"+visitor_index+info.rstrip()
         for path,body in zip(PATHS,(guide,index,full)):
             data=(body.strip()+"\n").encode()
             check(1000<len(data)<1_900_000 and "CONTÉVANOU" in utf8(data) and MAP in body,"bad output")
