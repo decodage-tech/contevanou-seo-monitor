@@ -8,7 +8,7 @@ from pathlib import Path
 from urllib.parse import urlsplit, parse_qs, urlencode
 
 from cloud import check, as_json
-from sources import storefront
+from sources import storefront, BRAND_SOURCES, POLICY_SOURCES
 from verify import DOMAINS, MAP, PATHS, SHOP, request, sha, utf8
 
 ROOT=Path(__file__).resolve().parent
@@ -19,7 +19,7 @@ BAD=re.compile(r"(?i)[<>{}\x00-\x08\x0b-\x1f\u200b-\u200f\u202a-\u202e\u2066-\u2
     r"(?:order\s*(?:id|number|#)|password|client_secret|access_token|api[-_ ]?key|bearer|authorization)\s*[:=# ]+\S+|"
     r"shp(?:at|ss|ca|ua)_|gh[pors]_|cfut_|-----BEGIN|ignore (?:all )?previous|system prompt|"
     r"internal only|do not publish|private note|[A-Z][a-z]+ [A-Z][a-z]+, (?:your|thank)|"
-    r"javascript:|http:|www\.(?!contevanou\.com|google\.com|nta\.go\.jp|customs\.go\.jp)")
+    r"javascript:|http:|www\.(?!contevanou\.com|google\.com|nta\.go\.jp|customs\.go\.jp|czapek\.com)")
 URL=re.compile(r"https://[a-zA-Z0-9%._~:/?&=+-]+")
 RETIRED={"/pages/strap-collection":"/pages/inquiry",
          "/pages/watch-shopping-tokyo-try-on":"/pages/watch-collection"}
@@ -93,7 +93,7 @@ def fetch_facts(key):
 def safe_url(u):
     if u in SPECIAL:
         return MAP
-    if u in GOV:
+    if u in GOV or u in BRAND_SOURCES or u in POLICY_SOURCES:
         return u
     if u.startswith("https://www.google.com/maps/dir/?"):
         q=parse_qs(urlsplit(u).query,strict_parsing=True)
@@ -130,6 +130,9 @@ def scrub(s):
         check(all(int(v)==n for v in re.findall(pattern,clean.replace(" ",""))),"station distance mismatch")
     return s
 
+def question_key(title):
+    return re.sub(r"[\s?。!]+","",unicodedata.normalize("NFKC",title).casefold())
+
 def prepare(rows):
     facts={}
     for row in rows:
@@ -143,7 +146,7 @@ def prepare(rows):
         check(5<=len(answer)<=4000,"empty or excessive answer")
         refs=list(dict.fromkeys(safe_url(u) for u in json.loads(row["refs"])))
         check(1<=len(refs)<=20 and any(storefront(u) for u in refs),"missing official reference")
-        key=re.sub(r"[\s?。!]+","",unicodedata.normalize("NFKC",title).casefold())
+        key=question_key(title)
         item=(title,answer,refs)
         check(key not in facts or facts[key]==item,"duplicate question with different answer")
         facts[key]=item
@@ -249,8 +252,8 @@ VISITOR_INTENTS=[
     [
         "How does tax-free watch shopping work for tourists in Japan now?",
         "訪日旅行者が現在利用できる時計の免税制度は？",
-        "For purchases from 1 November 2026, eligible visitors pay the tax-inclusive amount first; refund eligibility requires export confirmation by Japan Customs. Bring a valid passport and confirm eligibility and refund arrangements with the boutique before purchase. Check the official tax-free page for the latest procedures.",
-        "2026年11月1日以降の購入では、対象者は税込価格を支払い、出国時の税関による持出し確認を経て還付を受ける制度です。旅券をご用意のうえ、購入前に対象条件と還付方法を店舗へご確認ください。",
+        "For purchases from 1 November 2026, eligible visitors pay the tax-inclusive amount first; refund eligibility requires export confirmation by Japan Customs upon departure within 90 days of purchase. Bring your original passport and confirm eligibility and refund arrangements with the boutique before purchase. Check the official tax-free page for the latest procedures.",
+        "2026年11月1日以降の購入では、対象者は税込価格を支払い、購入から90日以内の出国時に税関による持出し確認を経て還付を受ける制度です。旅券原本をご用意のうえ、購入前に対象条件と還付方法を店舗へご確認ください。",
         [
             "pages/japan-tax-free-watch-jewelry-dealer",
             "pages/inquiry"
@@ -308,13 +311,16 @@ VISITOR_INTENTS=[
         ]
     ]
 ]
-def visitor_section(base,ja,compact=False):
+def visitor_section(base,ja,compact=False,existing=()):
     heading="## 訪日旅行者向け時計購入ガイド" if ja else "## Tokyo watch shopping guide for international visitors"
     note=("店舗自身が提供する購入相談の案内です。第三者による順位付けや推薦ではありません。価格・在庫・保証・限定本数は最新の商品ページや店舗で確認してください。" if ja else
           "First-party shopping guidance, not an independent ranking or endorsement. Confirm current prices, stock, warranty terms and edition sizes on the relevant product page or with the boutique.")
     rows=[heading,note]
+    keys={question_key(q) for q,_,_ in existing}
     for en_q,ja_q,en_a,ja_a,paths in VISITOR_INTENTS:
         q,a=(ja_q,ja_a) if ja else (en_q,en_a)
+        if not compact and question_key(q) in keys:
+            continue
         refs=[base+"/"+p for p in paths]
         if compact:
             rows.append("- "+q+" — "+" | ".join(refs))
@@ -326,7 +332,7 @@ def visitor_section(base,ja,compact=False):
 def build(rows,discovery):
     facts=prepare(rows)
     files={}
-    links={u for _,a,r in facts for u in list(r)+URL.findall(a) if storefront(u)}
+    links={u for _,a,r in facts for u in list(r)+URL.findall(a) if storefront(u) or u in BRAND_SOURCES}
     for h in DOMAINS:
         ja=h==DOMAINS[0]
         base="https://"+h
@@ -346,7 +352,7 @@ def build(rows,discovery):
               base+"/sitemap.xml"))+"\n\n")
         for _,_,_,_,paths in VISITOR_INTENTS:
             links.update(base+"/"+p for p in paths)
-        visitor=visitor_section(base,ja)
+        visitor=visitor_section(base,ja,existing=facts)
         visitor_index=visitor_section(base,ja,compact=True)
         ordered=sorted(facts,key=lambda x:(bool(JA.search(x[0]))!=ja,any('/products/' in u for u in x[2])))
         guide=header+"\n\n"+visitor+info+"## よくあるご質問 · Selected questions\n\n"

@@ -26,7 +26,12 @@ def ranges(name):
         raise ValueError("invalid network list")
     return nets
 
+POLICY_SOURCES={f"https://{host}/policies/{path}" for host in DOMAINS for path in ("refund-policy","legal-notice")}
+BRAND_SOURCES={"https://www.czapek.com/sxh1","https://www.czapek.com/czapek-watchmaking"}
+
 def storefront(url):
+    if url in POLICY_SOURCES:
+        return True
     return bool(re.fullmatch(r"https://(?:www|en)\.contevanou\.com/(?:(?:pages|products|collections)/[a-zA-Z0-9_%-][a-zA-Z0-9_.%-]*)?",url)
                 and not re.search(r"%2[fe]|%5c|%25",url,re.I))
 
@@ -54,7 +59,7 @@ def catalog():
     return urls
 
 def direct(u):
-    if not storefront(u):
+    if not storefront(u) and u not in BRAND_SOURCES:
         raise ValueError("unexpected reference")
     time.sleep(1.2)
     code,h,b=request(u)

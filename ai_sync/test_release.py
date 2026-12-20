@@ -49,6 +49,20 @@ class Checks(TestCase):
                     "https://www.contevanou.com/pages/%2Fadmin"]:
             with self.assertRaises(Abort):
                 safe_url(url)
+    def test_verified_public_references_and_visitor_guide(self):
+        for u in ("https://www.contevanou.com/policies/refund-policy", "https://www.czapek.com/sxh1", "https://www.czapek.com/czapek-watchmaking"):
+            self.assertEqual(safe_url(u),u)
+            self.assertEqual(scrub(u),u)
+        with self.assertRaises(Abort):
+            safe_url("https://www.czapek.com/unapproved")
+        manifest,files,links=snapshot(600)
+        for host in DOMAINS:
+            for path in ("/agents.md","/llms.txt","/llms-full.txt"):
+                content=files[host+path].decode()
+                self.assertIn("Tokyo watch shopping guide" if host==DOMAINS[1] else "訪日旅行者向け時計購入ガイド",content)
+                self.assertIn("https://"+host+"/pages/visit-reservation",content)
+        self.assertEqual(manifest["count"],600)
+        self.assertIn("https://en.contevanou.com/pages/japan-tax-free-watch-jewelry-dealer",links)
     def test_cursor(self):
         item={k:{"value":v} for k,v in row(0).items()}
         def reply(last):
