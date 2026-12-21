@@ -1,5 +1,7 @@
 """Read-only public tests. Run with Python 3.11+. Never impersonates a crawler."""
 import argparse
+from datetime import datetime, timezone
+from email.utils import parsedate_to_datetime
 import hashlib
 import json
 import re
@@ -18,6 +20,10 @@ MAP = "https://maps.app.goo.gl/fsUGbYdsc6HW1zq17"
 UCP = "/.well-known/ucp"
 PROFILE = "https://shopify.dev/ucp/agent-profiles/examples/draft/ask.json"
 UA = "CONTEVANOU-Sync-Verification/1.0 (store-operated test)"
+ASK_INTERVAL = 10
+ASK_LANGUAGE_PAUSE = 60
+ASK_RATE_RETRIES = 3
+ASK_MAX_RETRY_WAIT = 120
 QUESTIONS = [
     ("access", "コントワーヌの店舗住所と初台駅東口、参宮橋駅、新宿駅からの徒歩時間は？",
      "What is your boutique address and walking time from Hatsudai East Exit, Sangubashi and Shinjuku?",
@@ -103,9 +109,9 @@ def mcp(endpoint, number, question, lang):
         params["name"]="ask_business"
         params["arguments"]["ask"]={"query":question,"context":{"language":lang}}
     body=json.dumps({"jsonrpc":"2.0","id":number,"method":"tools/call" if question else "tools/list","params":params}).encode()
-    code,_,b=request(endpoint,body)
+    code,headers,b=request(endpoint,body)
     if code!=200:
-        raise urllib.error.HTTPError(endpoint,code,"MCP",{},None)
+        raise urllib.error.HTTPError(endpoint,code,"MCP",headers,None)
     s=utf8(b)
     data=next((json.loads(l[5:]) for l in s.splitlines() if l.startswith("data:") and l[5:].strip().startswith("{")),None) or json.loads(s)
     result=data["result"]
@@ -160,18 +166,54 @@ def check_sources(s,lang,topics):
         supported &= count>0
     return supported
 
+def retry_delay(headers, attempt):
+    """Honor Retry-After (seconds or HTTP-date); fall back to exponential backoff."""
+    delay=30 * (2 ** attempt)
+    value=(headers or {}).get("Retry-After")
+    if value:
+        try:
+            server_delay=int(value)
+        except ValueError:
+            try:
+                date=parsedate_to_datetime(value)
+                if date.tzinfo is None:
+                    date=date.replace(tzinfo=timezone.utc)
+                server_delay=(date-datetime.now(timezone.utc)).total_seconds()
+            except (ValueError, TypeError, OverflowError):
+                server_delay=0
+        delay=max(delay,server_delay)
+    return delay
+
+def mcp_with_rate_retry(endpoint, number, question, lang, topic):
+    for attempt in range(ASK_RATE_RETRIES+1):
+        try:
+            return mcp(endpoint,number,question,lang)
+        except urllib.error.HTTPError as e:
+            if e.code!=429:
+                raise
+            delay=retry_delay(e.headers,attempt)
+            if attempt==ASK_RATE_RETRIES or delay>ASK_MAX_RETRY_WAIT:
+                print("::error::ASK_RATE_LIMIT_EXHAUSTED",lang,topic,"HTTP 429",
+                      "retry_after_seconds",delay,flush=True)
+                raise
+            print("::warning::ASK_RATE_LIMIT_RETRY",lang,topic,"HTTP 429",
+                  "attempt",attempt+1,"wait_seconds",delay,flush=True)
+            time.sleep(delay)
+
 def ask(endpoint,lang,topics=QUESTIONS):
-    mcp(endpoint,1,None,lang)
+    mcp_with_rate_retry(endpoint,1,None,lang,"tools/list")
     print("CHECK",lang,"tools/list HTTP 200 ask_business")
     got=passed=recovered=0
+    attempted=0
     for i,(topic,ja,en,patterns) in enumerate(topics,2):
-        time.sleep(2)
+        attempted+=1
+        time.sleep(ASK_INTERVAL)
         try:
             for attempt in range(2):
                 if attempt:
                     time.sleep(10)
                 start=time.monotonic()
-                s=mcp(endpoint,i+100*attempt,ja if lang=="ja" else en,lang)
+                s=mcp_with_rate_retry(endpoint,i+100*attempt,ja if lang=="ja" else en,lang,topic)
                 elapsed=round(1000*(time.monotonic()-start))
                 if not attempt:
                     got+=1
@@ -190,7 +232,9 @@ def ask(endpoint,lang,topics=QUESTIONS):
                 break
         except Exception as e:
             print("ASK",lang,topic,type(e).__name__)
-    print("SUMMARY",lang,"responses",got,"matched",passed,"of",len(topics),"after retry",recovered)
+    if attempted<len(topics):
+        print("ASK_NOT_RUN",lang,[topic[0] for topic in topics[attempted:]],flush=True)
+    print("SUMMARY",lang,"responses",got,"matched",passed,"of",len(topics),"after content retry",recovered,flush=True)
     return got==passed==len(topics)
 
 def verify(expected=None, questions=False, strict=False, booking=False):
@@ -251,7 +295,9 @@ def verify(expected=None, questions=False, strict=False, booking=False):
         print("CHECK bilingual UCP endpoint or version mismatch")
         return False
     if questions:
-        for lang,endpoint in endpoints.items():
+        for index,(lang,endpoint) in enumerate(endpoints.items()):
+            if index and not booking:
+                time.sleep(ASK_LANGUAGE_PAUSE)
             try:
                 ok &= ask(endpoint,lang,topics)
             except Exception as e:
