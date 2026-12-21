@@ -12,12 +12,12 @@ concurrency:
 jobs:
   live-ask:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
       - name: Test Ask MCP retry behavior offline
-        run: python3 -m unittest discover -s ai_sync -p test_ask_rate_limit.py -v
+        run: python3 -m unittest discover -s ai_sync -p test_ask_rate_limit.py -v -b
       - name: Test public files and live Japanese and English Ask responses
         run: python3 ai_sync/verify.py --strict --ask

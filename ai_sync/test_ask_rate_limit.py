@@ -32,13 +32,21 @@ class AskRateLimitTests(unittest.TestCase):
             self.assertEqual(mcp.call_args_list[0],mcp.call_args_list[1])
             sleep.assert_called_once_with(75)
 
+    def test_recovers_after_long_server_cooldown(self):
+        for delay in (213, 240, 300, 360):
+            with self.subTest(delay=delay), patch.object(verify,"mcp",side_effect=[error(headers={"Retry-After":str(delay)}),"valid"]) as mcp, patch.object(verify.time,"sleep") as sleep:
+                self.assertEqual(verify.mcp_with_rate_retry("endpoint",4,"question","en","battery"),"valid")
+                self.assertEqual(mcp.call_count,2)
+                self.assertEqual(mcp.call_args_list[0],mcp.call_args_list[1])
+                sleep.assert_called_once_with(delay)
+
     def test_bounded_retry_and_auth(self):
         with patch.object(verify,"mcp",side_effect=error()) as mcp, patch.object(verify.time,"sleep") as sleep:
             with self.assertRaises(urllib.error.HTTPError):
                 verify.mcp_with_rate_retry("endpoint",4,"question","en","battery")
             self.assertEqual(mcp.call_count,4)
             self.assertEqual([c.args[0] for c in sleep.call_args_list],[30,60,120])
-        for e in (error(401),error(403),error(headers={"Retry-After":"300"})):
+        for e in (error(401),error(403),error(headers={"Retry-After":"361"})):
             with patch.object(verify,"mcp",side_effect=e) as mcp, patch.object(verify.time,"sleep") as sleep:
                 with self.assertRaises(urllib.error.HTTPError):
                     verify.mcp_with_rate_retry("endpoint",4,"question","en","battery")
