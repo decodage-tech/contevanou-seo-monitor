@@ -23,7 +23,7 @@ UA = "CONTEVANOU-Sync-Verification/1.0 (store-operated test)"
 ASK_INTERVAL = 20
 ASK_LANGUAGE_PAUSE = 120
 ASK_RATE_RETRIES = 3
-ASK_MAX_RETRY_WAIT = 360
+ASK_MAX_RETRY_WAIT = 1800
 QUESTIONS = [
     ("access", "コントワーヌの店舗住所と初台駅東口、参宮橋駅、新宿駅からの徒歩時間は？",
      "What is your boutique address and walking time from Hatsudai East Exit, Sangubashi and Shinjuku?",
