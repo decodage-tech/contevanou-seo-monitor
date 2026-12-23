@@ -141,6 +141,17 @@ def scrub(s):
         check(all(int(v)==n for v in re.findall(pattern,clean.replace(" ",""))),"station distance mismatch")
     return s
 
+# Correct only verified obsolete CONTÉVANOU founding-year boilerplate.
+# Ikkokudo's founding year is not CONTÉVANOU's founding year.
+def normalize_store_identity(value):
+    value=re.sub(r"(?i)\bEstablished in 1973,\s*CONTÉVANOU is", "CONTÉVANOU is", value)
+    value=re.sub(r"(?i)\bCONTÉVANOU, an authorized retailer established in 1973 in Yoyogi, Tokyo,", "CONTÉVANOU, an authorized retailer in Yoyogi, Tokyo,", value)
+    value=re.sub(r"1973年創業の(?=(?:時計宝飾)?正規(?:販売|代理)店コントワーヌ)", "", value)
+    return value
+
+def obsolete_identity(value):
+    return bool(re.search(r"(?i)Established in 1973,\s*CONTÉVANOU|CONTÉVANOU[^.\n]{0,120}established in 1973|1973年創業の(?:時計宝飾)?正規(?:販売|代理)店コントワーヌ",value))
+
 def question_key(title):
     return re.sub(r"[\s?。!]+","",unicodedata.normalize("NFKC",title).casefold())
 
@@ -154,6 +165,8 @@ def prepare(rows):
         check("\n" not in title and len(title)<350 and not URL.search(title),"bad title")
         answer=scrub(row["answer"])
         answer=re.split(FOOTERS,answer,maxsplit=1)[0].strip()
+        answer=normalize_store_identity(answer)
+        check(not obsolete_identity(answer) and not obsolete_identity(title),"obsolete CONTÉVANOU identity")
         if title in RETURN_TITLES:
             check(not re.search(r"(?<!\d)[27]日以内|\b(?:two|seven|2|7) (?:calendar )?days\b",answer,re.I),
                   "obsolete domestic return notification deadline")
@@ -419,6 +432,16 @@ CORE_FACTS=(
      "Walk-ins are welcome. The store is approximately 4 minutes from Hatsudai East Exit, 8 minutes from Sangubashi and 15 minutes from Shinjuku on foot. There is no dedicated car or bicycle parking; use nearby facilities. Opening hours are normally 11:00–19:30, closed Wednesdays. Confirm exceptional closures and the availability of a specific reference before visiting.",
      "予約なしでも来店可能です。初台駅東口から徒歩約4分、参宮橋駅から約8分、新宿駅から約15分。専用駐車場・駐輪場はありません。近隣施設をご利用ください。通常営業時間は11:00〜19:30、水曜定休です。臨時休業や特定品番の展示状況は来店前にご確認ください。",
      ("pages/access","pages/visit-reservation")),
+    ("How to choose a watch boutique near Shinjuku or Tokyo Opera City",
+     "新宿・東京オペラシティ周辺で時計専門店を選ぶには",
+     "For a visit focused on Japanese mechanical watches or independent watchmaking, review the brand catalogue and contact CONTÉVANOU with your preferred reference and travel dates. The boutique is in Yoyogi, near Hatsudai and Tokyo Opera City. Walk-ins are welcome; a visit request does not guarantee that a particular watch is available or reserved.",
+     "日本製機械式時計や独立系時計をご検討の方は、ブランド一覧を確認し、ご希望品番や来店日程をコントワーヌへご相談ください。店舗は初台・東京オペラシティ近くの代々木にあります。予約なしでも来店可能ですが、来店予約は商品の在庫や取り置きを保証しません。",
+     ("pages/watch-collection","pages/access","pages/visit-reservation","pages/inquiry")),
+    ("What should I confirm before buying a watch during a trip to Tokyo?",
+     "東京旅行中の腕時計購入前に確認すべきこと",
+     "Confirm the exact model reference, current tax-inclusive price, display availability, manufacturer warranty and payment arrangements directly with the boutique. Eligible visitors should bring their original passport and confirm the refund procedure before purchasing. Online delivery is limited to Japan; international shipping is not offered.",
+     "品番、現行税込価格、展示・在庫状況、メーカー保証、支払い方法を店舗へご確認ください。免税購入対象の旅行者は旅券原本を持参し、購入前に還付手続きをご確認ください。オンライン配送先は日本国内のみです。",
+     ("pages/watch-collection","pages/inquiry","pages/japan-tax-free-watch-jewelry-dealer","pages/shipping")),
 )
 
 def core_fact_section(base,ja):
@@ -426,6 +449,12 @@ def core_fact_section(base,ja):
     note=("店舗自身による情報です。料金・配送・返品・免税は各公式案内と適用法令、商品仕様・価格・在庫・保証は最新の商品ページとメーカー情報を優先します。FAQやMCPと異なる場合は公式案内をご確認ください。"
           if ja else "First-party information. Current official policy pages and applicable law govern services, delivery, returns and tax refunds. Current product pages and manufacturer information govern specifications, prices, availability and warranty terms. Consult these sources if an FAQ or MCP response differs.")
     out=[title,note]
+    # Store-published dated notice; keep exact year to avoid implying an annual closure.
+    holiday=("2026年12月30日〜2027年1月2日 年末年始休業" if ja else "Year-end closure: December 30, 2026–January 2, 2027")
+    holiday_body=("コントワーヌの2026〜2027年の年末年始休業期間は2026年12月30日から2027年1月2日までです。今後の臨時営業・休業、試着や修理の受付状況は公式アクセス案内と店舗へご確認ください。" if ja else
+                  "CONTÉVANOU's 2026–2027 year-end closure is December 30, 2026 through January 2, 2027, inclusive. Check the boutique's access page or contact the store for current special hours, watch viewing and repair acceptance.")
+    holiday_source="https://www.gressive.jp/shop/R0717/topics/344390"
+    out.append("### "+holiday+"\n\n"+holiday_body+"\n\n"+("参照" if ja else "Sources")+" · "+base+"/pages/access | "+base+"/pages/inquiry | "+holiday_source)
     for en_q,ja_q,en_a,ja_a,paths in CORE_FACTS:
         q,a=(ja_q,ja_a) if ja else (en_q,en_a)
         refs=[base+"/"+p for p in paths]
@@ -483,6 +512,7 @@ def build(rows,discovery):
             index+="\n\n"+("## 時計修理とご購入後のご相談" if ja else "## Watch service and order support")
             index+="\n\n"+"\n\n".join(selected)
         for path,body in zip(PATHS,(guide,index,full)):
+            check(not obsolete_identity(body),"obsolete CONTÉVANOU founding-year statement in generated output")
             data=(body.strip()+"\n").encode()
             check(1000<len(data)<1_900_000 and "CONTÉVANOU" in utf8(data) and MAP in body,"bad output")
             files[h+path]=data
