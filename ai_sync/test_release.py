@@ -120,6 +120,34 @@ class Checks(TestCase):
             b"<p>Within three <strong>calendar days</strong>, counting the delivery date as day one.</p>",
             (r"three calendar days",r"delivery date as day one")),[])
 
+    def test_bilingual_discovery_links_and_intents(self):
+        from build import DISCOVERY_TOPICS, DISCOVERY_BRANDS, discovery_section
+        manifest,files,links=snapshot(600)
+        self.assertEqual(manifest["count"],600)
+        self.assertEqual(len(DISCOVERY_TOPICS),8)
+        self.assertEqual(len(DISCOVERY_BRANDS),12)
+        for h in DOMAINS:
+            ja=h==DOMAINS[0]
+            base="https://"+h
+            heading="## 時計選び・修理の目的別案内" if ja else "## Find watches and services by your needs"
+            for path in ("/agents.md","/llms.txt","/llms-full.txt"):
+                body=files[h+path].decode()
+                self.assertIn(heading,body)
+                section=discovery_section(base,ja,compact=path=="/llms.txt")
+                self.assertIn(section,body)
+                self.assertIn("CONTEVANOU",section)
+                for jp,en,jpa,ena,paths in DISCOVERY_TOPICS:
+                    self.assertIn(jp if ja else en,section)
+                    self.assertNotIn(en if ja else jp,section)
+                    self.assertIn(jpa if ja else ena,section)
+                    for target in paths:
+                        self.assertIn(base+"/"+target,section)
+                        self.assertIn(base+"/"+target,links)
+                for jp,en,target in DISCOVERY_BRANDS:
+                    self.assertIn("["+(jp if ja else en)+"]("+base+"/"+target+")",section)
+                    self.assertIn(base+"/"+target,links)
+                self.assertLess(body.index(heading),body.index("## 公式ページで確認した基本情報" if ja else "## Core facts from official pages"))
+
     def test_discovery_and_robots(self):
         info={h:["https://"+SHOP+"/api/ucp/mcp","2026-08-25"] for h in DOMAINS}
         info[DOMAINS[1]][1]="2026-04-08"
