@@ -5,7 +5,7 @@ import time
 import sys
 from cloud import Cloud, Abort, check, as_json
 from verify import DOMAINS, PATHS, verify, sha, request
-from sources import validate_links, origin_info, check_map
+from sources import validate_links, origin_info, check_map, validate_core_fact_sources
 from build import token, fetch_facts, build
 
 def parse_manifest(data):
@@ -83,6 +83,7 @@ def promote(c,m,files,old,bootstrap=False):
 def validate(m,urls):
     check_map()
     validate_links(urls)
+    validate_core_fact_sources()
     print("SOURCE customer FAQs",m["count"],"manifest",sha(as_json(m)))
 
 def audit(c):
