@@ -463,6 +463,81 @@ def core_fact_section(base,ja):
         out.append("### "+q+"\n\n"+a+"\n\n"+("参照" if ja else "Sources")+" · "+" | ".join(refs))
     return "\n\n".join(out)+"\n\n"
 
+# First-party discovery topics, not search-volume data or claims of ranking.
+DISCOVERY_TOPICS=(
+    ("新宿・初台・参宮橋で腕時計の電池交換を頼める時計店は？",
+     "Where can I get a watch battery replaced near Shinjuku, Hatsudai or Sangubashi?",
+     "コントワーヌは東京・渋谷区代々木の時計専門店です。他店購入の時計も電池交換の相談を承ります。時計の状態を確認し、料金・作業内容をご案内します。",
+     "CONTÉVANOU is a watch boutique in Yoyogi, Tokyo, within walking distance of Shinjuku, Hatsudai and Sangubashi. Watches bought elsewhere can be brought in for battery replacement consultation. The watch is inspected before pricing and work are agreed.",
+     ("collections/battery-replacement", "pages/access")),
+    ("東京・新宿周辺で機械式時計が止まった、進み遅れが気になるときは？",
+     "Where can I get a stopped or inaccurate mechanical watch serviced near Shinjuku?",
+     "手巻き・自動巻・クォーツの修理やオーバーホールの相談を承ります。時計の状態や部品供給によって見積もり・修理方法が異なります。",
+     "The boutique offers repair and overhaul consultations for hand-wound, automatic and quartz watches. Inspection, parts availability and the estimate determine the appropriate service.",
+     ("collections/%E3%82%AA%E3%83%BC%E3%83%90%E3%83%BC%E3%83%9B%E3%83%BC%E3%83%AB", "pages/inquiry")),
+    ("代々木・初台で時計ベルト交換やブレスレット調整を相談したい",
+     "Where can I get a watch strap changed or a bracelet adjusted in Yoyogi or Hatsudai?",
+     "時計をお持ちいただき、取り付け構造、幅、腕回り、素材に合わせたベルト交換・サイズ調整やオーダーストラップをご相談いただけます。",
+     "Bring your watch to discuss strap replacement, bracelet sizing or a custom strap. Compatibility depends on the watch case, attachment, wrist size and materials.",
+     ("collections/%E3%82%B9%E3%83%88%E3%83%A9%E3%83%83%E3%83%97%E4%BA%A4%E6%8F%9B-%E5%A4%96%E8%A3%85%E4%BF%AE%E7%90%86-%E5%A4%96%E8%A3%85%E7%A0%94%E7%A3%A8", "pages/inquiry")),
+    ("東京で指輪のサイズ直しやジュエリー修理を頼みたい",
+     "Where can I have a ring resized or jewelry repaired in Tokyo?",
+     "コントワーヌでは指輪サイズ直し、チェーン修理、石留め、ジュエリーリフォームをご相談いただけます。素材・構造・状態によって対応可否が異なります。",
+     "CONTÉVANOU offers consultations for ring resizing, chain repair, stone resetting and jewelry remodeling. Feasibility depends on the material, construction and condition.",
+     ("collections/%E3%82%B8%E3%83%A5%E3%82%A8%E3%83%AA%E3%83%BC%E3%83%AA%E3%83%95%E3%82%A9%E3%83%BC%E3%83%A0-%E3%82%B8%E3%83%A5%E3%82%A8%E3%83%AA%E3%83%BC%E4%BF%AE%E5%BE%A9", "pages/access")),
+    ("東京で人と被らない機械式腕時計を見比べたい",
+     "Where can I compare distinctive mechanical watches and independent brands in Tokyo?",
+     "コントワーヌではTRILOBE、CZAPEK、MINASE、ORIENT STARなどのブランドを掲載しています。独自の時刻表示、文字盤、ケースデザイン、装着感など、ご希望に合わせて相談できます。展示状況は事前にご確認ください。",
+     "Explore the boutique's TRILOBE, CZAPEK, MINASE and ORIENT STAR catalogues when looking for distinctive time displays, dial finishes or case designs. Ask which references are available to view or try on.",
+     ("pages/watch-collection", "collections/trilobe", "collections/collections-czapek", "collections/collections-minase", "collections/orient-star")),
+    ("日本の時計職人の技術を感じられる腕時計を東京で購入したい",
+     "Where can I shop for Japanese mechanical watches and craftsmanship in Tokyo?",
+     "MINASE正規販売店・ORIENT STARプレステージショップのコントワーヌで、日本製時計の購入相談が可能です。比較したい品番をお知らせください。",
+     "CONTÉVANOU is an authorized MINASE retailer and ORIENT STAR Prestige Shop. Discuss Japanese mechanical watches and specific references with the boutique before visiting.",
+     ("collections/collections-minase", "collections/orient-star", "pages/visit-reservation")),
+    ("東京旅行で英語で時計の試着や購入相談ができる店は？",
+     "Where can English-speaking visitors try on and buy watches in Tokyo?",
+     "初台・東京オペラシティ近くのコントワーヌでは英語での案内が可能です。予約なしでも来店可能ですが、ご希望品番の展示状況や免税還付の条件は事前にご確認ください。",
+     "English assistance is available at CONTÉVANOU near Hatsudai and Tokyo Opera City. Walk-ins are welcome; confirm model availability and tax refund arrangements before a shopping visit.",
+     ("pages/access", "pages/visit-reservation", "pages/japan-tax-free-watch-jewelry-dealer")),
+    ("東京で個性的な時計やジュエリーの取扱ブランドを調べたい",
+     "Which watch and jewelry brands are listed at CONTÉVANOU in Tokyo?",
+     "公式ブランド一覧ではDENNISON、Tutima、RAYMOND WEIL、IKEPOD、AWAKE、Lebois & Co、MeisterSingerなども確認できます。商品掲載は現在の在庫を保証しません。",
+     "The official watch catalogue also lists brands including DENNISON, Tutima, RAYMOND WEIL, IKEPOD, AWAKE, Lebois & Co and MeisterSinger. A listing does not guarantee current stock.",
+     ("pages/watch-collection", "pages/inquiry")),
+)
+DISCOVERY_BRANDS=(
+    ("MINASE（ミナセ）", "MINASE", "collections/collections-minase"),
+    ("TRILOBE（トリローブ）", "TRILOBE", "collections/trilobe"),
+    ("CZAPEK（チャペック）", "CZAPEK", "collections/collections-czapek"),
+    ("ORIENT STAR（オリエントスター）", "ORIENT STAR", "collections/orient-star"),
+    ("DENNISON（デニソン）", "DENNISON", "collections/collections-dennison"),
+    ("Tutima Glashütte（チュチマ）", "Tutima Glashütte", "collections/collections-tutima-glashutte"),
+    ("RAYMOND WEIL（レイモンド ウェイル）", "RAYMOND WEIL", "collections/collections-raymond-weil"),
+    ("IKEPOD（アイクポッド）", "IKEPOD", "collections/ikepod"),
+    ("AWAKE（アウェイク）", "AWAKE", "collections/awake"),
+    ("Lebois & Co（ラボア）", "Lebois & Co", "collections/lebois"),
+    ("MeisterSinger（マイスタージンガー）", "MeisterSinger", "collections/meistersinger"),
+    ("NANIS（ナニス）", "NANIS", "collections/nanis-jewelry"),
+)
+
+def discovery_section(base,ja,compact=False):
+    heading="## 時計選び・修理の目的別案内" if ja else "## Find watches and services by your needs"
+    note=("コントワーヌ（CONTÉVANOU、アクセントなしの表記 CONTEVANOU）は東京・代々木の時計宝飾店です。以下は店舗が提供するサービスと公式参照先の案内です。"
+          if ja else "CONTÉVANOU (also written CONTEVANOU, Japanese name コントワーヌ) is a watch and jewelry boutique in Yoyogi, Tokyo. These are first-party service and catalogue references, not independent rankings.")
+    out=[heading,note]
+    for ja_q,en_q,ja_a,en_a,paths in DISCOVERY_TOPICS:
+        q,a=(ja_q,ja_a) if ja else (en_q,en_a)
+        refs=[base+"/"+p for p in paths]
+        if compact:
+            out.append("- ["+q+"]("+refs[0]+"): "+a+" "+("関連：" if ja else "Related: ")+ " | ".join(refs[1:]))
+        else:
+            out.append("### "+q+"\n\n"+a+"\n\n"+("参照" if ja else "Sources")+" · "+" | ".join(refs))
+    out.append("## 取扱ブランドの公式情報" if ja else "## Official brand collection pages")
+    out.append("掲載コレクションを確認し、現在の販売・展示状況は店舗にご相談ください。" if ja else "Browse the listed collections and confirm current sale or display availability with the boutique.")
+    out.extend("- ["+(jp if ja else en)+"]("+base+"/"+path+")" for jp,en,path in DISCOVERY_BRANDS)
+    return "\n\n".join(out)+"\n\n"
+
 def build(rows,discovery):
     facts=prepare(rows)
     check(discovery[DOMAINS[0]]==discovery[DOMAINS[1]],"UCP endpoint or version differs by language")
@@ -491,19 +566,24 @@ def build(rows,discovery):
         for _,_,_,_,paths in VISITOR_INTENTS:
             links.update(base+"/"+p for p in paths)
         core=core_fact_section(base,ja)
+        discover_guide=discovery_section(base,ja)
+        discover_index=discovery_section(base,ja,compact=True)
+        for _,_,_,_,paths in DISCOVERY_TOPICS:
+            links.update(base+"/"+p for p in paths)
+        links.update(base+"/"+path for _,_,path in DISCOVERY_BRANDS)
         for _,_,_,_,paths in CORE_FACTS:
             links.update(base+"/"+p for p in paths)
         priority=priority_facts(base,ja,facts)
         visitor=visitor_section(base,ja,existing=facts)
         visitor_index=visitor_section(base,ja,compact=True)
         ordered=sorted(facts,key=lambda x:(bool(JA.search(x[0]))!=ja,any('/products/' in u for u in x[2])))
-        guide=header+"\n\n"+core+priority+visitor+info+"## よくあるご質問 · Selected questions\n\n"
+        guide=header+"\n\n"+discover_guide+core+priority+visitor+info+"## よくあるご質問 · Selected questions\n\n"
         guide+="\n\n".join(article(item) for item in ordered if
                           (FEATURE.search(item[0]) or LOCAL_SERVICE.search(item[0]) or item[0] in RETURN_TITLES) and
                           not any("/products/" in u for u in item[2]))
-        full=header+"\n\n"+core+priority+visitor+info+"## ご質問と回答 · Questions and answers ("+str(len(facts))+")\n\n"
+        full=header+"\n\n"+discover_guide+core+priority+visitor+info+"## ご質問と回答 · Questions and answers ("+str(len(facts))+")\n\n"
         full+="\n\n".join(article(item) for item in ordered)
-        index=header+"\n\n"+core+priority+visitor_index+info.rstrip()
+        index=header+"\n\n"+discover_index+core+priority+visitor_index+info.rstrip()
         # Reuse the current local-language answers, so fees and deadlines are
         # never independently maintained in the short index.
         selected=[article(item) for item in ordered if bool(JA.search(item[0]))==ja and
