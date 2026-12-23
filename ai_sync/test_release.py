@@ -91,6 +91,35 @@ class Checks(TestCase):
                 self.assertIn("https://"+host+"/collections/battery-replacement",section)
                 self.assertLess(body.index(heading),body.index(visitor))
 
+    def test_core_fact_section_and_canonical_links_in_all_six_files(self):
+        _,files,links=snapshot(600)
+        for h in DOMAINS:
+            ja=h==DOMAINS[0]
+            for p in ("/agents.md","/llms.txt","/llms-full.txt"):
+                body=files[h+p].decode()
+                heading="## 公式ページで確認した基本情報" if ja else "## Core facts from official pages"
+                self.assertIn(heading,body)
+                self.assertIn("税込1,100円〜" if ja else "starts at JPY 1,100",body)
+                self.assertIn("到着日を含め3日以内" if ja else "within three calendar days",body)
+                self.assertIn("専用駐車場・駐輪場はありません" if ja else "no dedicated car or bicycle parking",body)
+                self.assertIn("購入日から90日以内" if ja else "within 90 days of purchase",body)
+                for path in ("/collections/battery-replacement","/pages/refund-returns","/pages/shipping","/pages/access"):
+                    self.assertIn("https://"+h+path,body)
+                other=DOMAINS[1] if ja else DOMAINS[0]
+                self.assertIn("https://"+other+"/llms.txt",body)
+                self.assertIn("https://www.nta.go.jp/taxes/shiraberu/taxanswer/shohi/6559.htm",body)
+            self.assertIn("https://"+h+"/collections/battery-replacement",links)
+
+    def test_core_source_checks_ignore_scripts_and_normalize_text(self):
+        from sources import core_source_matches
+        self.assertEqual(core_source_matches(
+            "<p>１,１００円</p><p>税込</p>".encode(),(r"1,100",r"税込")),[])
+        self.assertEqual(core_source_matches(
+            b"<script>Japan only</script><p>Worldwide delivery</p>",(r"Japan only",)),[r"Japan only"])
+        self.assertEqual(core_source_matches(
+            b"<p>Within three <strong>calendar days</strong>, counting the delivery date as day one.</p>",
+            (r"three calendar days",r"delivery date as day one")),[])
+
     def test_discovery_and_robots(self):
         info={h:["https://"+SHOP+"/api/ucp/mcp","2026-08-25"] for h in DOMAINS}
         info[DOMAINS[1]][1]="2026-04-08"
