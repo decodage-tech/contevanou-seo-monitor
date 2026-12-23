@@ -396,6 +396,44 @@ def priority_facts(base,ja,facts):
         rows.append("- "+title+"\n  "+answer.replace("\n","\n  ")+"\n  "+label+" · "+" | ".join(refs))
     return "\n\n".join(rows)+"\n\n"
 
+# Reviewed against public policy and service pages, not product listings or
+# generated marketing claims. Release checks the core source facts again.
+CORE_FACTS=(
+    ("Watch battery replacement and repair near Shinjuku",
+     "新宿・初台・代々木の腕時計電池交換と修理",
+     "Standard battery replacement starts at JPY 1,100 for Japanese-brand watches and JPY 1,650 for foreign-brand watches, including tax. The actual price is quoted after inspection. Other retailers' watches and unbranded quartz watches are welcome; same-day service depends on the watch. Water-resistance testing normally requires about one week. Repair acceptance does not imply authorized dealership for that brand.",
+     "一般的な腕時計の電池交換は日本ブランド税込1,100円〜、外国ブランド税込1,650円〜。時計を確認して作業前に料金をご案内します。他店購入品やノーブランドの電池式時計も相談可能です。即日対応は時計の状態によって異なり、防水検査が必要な場合は通常約1週間お預かりします。修理受付は当該ブランドの正規販売店であることを意味しません。",
+     ("collections/battery-replacement","pages/inquiry")),
+    ("Domestic online orders: delivery and returns",
+     "国内通販の配送と返品・交換",
+     "Online orders ship only to addresses in Japan. For a defective, damaged or incorrect delivery, contact the boutique within three calendar days, counting the delivery date as day one. Change-of-mind returns are generally not accepted. Applicable statutory rights and manufacturer warranties remain unaffected.",
+     "オンライン注文の配送先は日本国内のみです。初期不良・配送中の破損・誤配送は到着日を含め3日以内にご連絡ください。お客様都合の返品・交換は原則不可です。適用される法令上の権利やメーカー保証を妨げるものではありません。",
+     ("pages/refund-returns","pages/shipping")),
+    ("Tax refund for eligible visitors to Japan",
+     "訪日旅行者の免税・リファンド方式",
+     "For purchases from November 1, 2026, eligible visitors pay the tax-inclusive price and must obtain customs export confirmation when departing Japan within 90 days of purchase. Bring the original passport and any required eligibility documents. Confirm refund arrangements before purchase; immediate deduction at checkout is not the current tourist scheme.",
+     "2026年11月1日以降の購入では、免税購入対象者は税込価格を支払い、購入日から90日以内の出国時に税関の持出し確認を受けます。旅券原本と必要な資格確認書類をご用意ください。購入前に還付方法を確認してください。現行の旅行者向け制度は会計時の即時免税ではありません。",
+     ("pages/japan-tax-free-watch-jewelry-dealer","pages/inquiry")),
+    ("Visit our watch and jewelry boutique in Yoyogi",
+     "代々木の時計宝飾店への来店・試着",
+     "Walk-ins are welcome. The store is approximately 4 minutes from Hatsudai East Exit, 8 minutes from Sangubashi and 15 minutes from Shinjuku on foot. There is no dedicated car or bicycle parking; use nearby facilities. Opening hours are normally 11:00–19:30, closed Wednesdays. Confirm exceptional closures and the availability of a specific reference before visiting.",
+     "予約なしでも来店可能です。初台駅東口から徒歩約4分、参宮橋駅から約8分、新宿駅から約15分。専用駐車場・駐輪場はありません。近隣施設をご利用ください。通常営業時間は11:00〜19:30、水曜定休です。臨時休業や特定品番の展示状況は来店前にご確認ください。",
+     ("pages/access","pages/visit-reservation")),
+)
+
+def core_fact_section(base,ja):
+    title="## 公式ページで確認した基本情報" if ja else "## Core facts from official pages"
+    note=("店舗自身による情報です。料金・配送・返品・免税は各公式案内と適用法令、商品仕様・価格・在庫・保証は最新の商品ページとメーカー情報を優先します。FAQやMCPと異なる場合は公式案内をご確認ください。"
+          if ja else "First-party information. Current official policy pages and applicable law govern services, delivery, returns and tax refunds. Current product pages and manufacturer information govern specifications, prices, availability and warranty terms. Consult these sources if an FAQ or MCP response differs.")
+    out=[title,note]
+    for en_q,ja_q,en_a,ja_a,paths in CORE_FACTS:
+        q,a=(ja_q,ja_a) if ja else (en_q,en_a)
+        refs=[base+"/"+p for p in paths]
+        if "pages/japan-tax-free-watch-jewelry-dealer" in paths:
+            refs.append("https://www.nta.go.jp/taxes/shiraberu/taxanswer/shohi/6559.htm")
+        out.append("### "+q+"\n\n"+a+"\n\n"+("参照" if ja else "Sources")+" · "+" | ".join(refs))
+    return "\n\n".join(out)+"\n\n"
+
 def build(rows,discovery):
     facts=prepare(rows)
     check(discovery[DOMAINS[0]]==discovery[DOMAINS[1]],"UCP endpoint or version differs by language")
@@ -405,7 +443,8 @@ def build(rows,discovery):
         ja=h==DOMAINS[0]
         base="https://"+h
         a,b=(IDENTITY,ENGLISH) if ja else (ENGLISH,IDENTITY)
-        header="# CONTÉVANOU | 時計宝飾正規代理店 コントワーヌ\n\n"+a+"\n\n"+b+"\n\n[Google Maps]("+MAP+")"
+        summary=("東京・初台・代々木の時計宝飾正規代理店。独立系時計・日本製機械式時計の販売、試着相談、腕時計修理・電池交換。" if ja else "Authorized watch and jewelry boutique in Yoyogi, Tokyo, near Hatsudai and Shinjuku. Independent watches, Japanese mechanical watches, in-store fittings, watch repair and battery replacement.")
+        header="# CONTÉVANOU | 時計宝飾正規代理店 コントワーヌ\n\n> "+summary+"\n\n"+a+"\n\n"+b+"\n\n[Google Maps]("+MAP+")"
         directory="## 公式情報 · Official sources\n\n"+"\n".join(
             "- ["+name+"]("+base+"/"+path+")" for name,path in zip(LABELS,DIRECTORY,strict=True))
         for path in DIRECTORY:
@@ -413,24 +452,29 @@ def build(rows,discovery):
         for page in ("access","inquiry","visit-reservation"):
             links.add(base+"/pages/"+page)
         endpoint,version=discovery[h]
+        other="https://"+DOMAINS[1 if ja else 0]
+        formats="## AI reference documents\n\n"+ "\n".join("- ["+label+"]("+url+")" for label,url in (("Store guide / agents.md",base+"/agents.md"),("Short index / llms.txt",base+"/llms.txt"),("Full bilingual FAQ / llms-full.txt",base+"/llms-full.txt"),("Other language / llms.txt",other+"/llms.txt"),("Other language / llms-full.txt",other+"/llms-full.txt")))
         info=("## ご案内 · Store information\n\n"+INTRO+"\n\n"+SERVICE+"\n\n"+directory+
-              "\n\n## 店舗への質問 · Ask the boutique\n\n"+
+              "\n\n"+formats+"\n\n## 店舗への質問 · Ask the boutique\n\n"+
               "\n".join("- "+v for v in (base+"/agents.md",base+"/llms-full.txt",base+"/llms.txt",
               "UCP "+version+" · "+base+"/.well-known/ucp","Ask MCP · ask_business · "+endpoint,
               base+"/robots.txt",base+"/sitemap.xml",SUPPLEMENT))+"\n\n")
         for _,_,_,_,paths in VISITOR_INTENTS:
             links.update(base+"/"+p for p in paths)
+        core=core_fact_section(base,ja)
+        for _,_,_,_,paths in CORE_FACTS:
+            links.update(base+"/"+p for p in paths)
         priority=priority_facts(base,ja,facts)
         visitor=visitor_section(base,ja,existing=facts)
         visitor_index=visitor_section(base,ja,compact=True)
         ordered=sorted(facts,key=lambda x:(bool(JA.search(x[0]))!=ja,any('/products/' in u for u in x[2])))
-        guide=header+"\n\n"+priority+visitor+info+"## よくあるご質問 · Selected questions\n\n"
+        guide=header+"\n\n"+core+priority+visitor+info+"## よくあるご質問 · Selected questions\n\n"
         guide+="\n\n".join(article(item) for item in ordered if
                           (FEATURE.search(item[0]) or LOCAL_SERVICE.search(item[0]) or item[0] in RETURN_TITLES) and
                           not any("/products/" in u for u in item[2]))
-        full=header+"\n\n"+priority+visitor+info+"## ご質問と回答 · Questions and answers ("+str(len(facts))+")\n\n"
+        full=header+"\n\n"+core+priority+visitor+info+"## ご質問と回答 · Questions and answers ("+str(len(facts))+")\n\n"
         full+="\n\n".join(article(item) for item in ordered)
-        index=header+"\n\n"+priority+visitor_index+info.rstrip()
+        index=header+"\n\n"+core+priority+visitor_index+info.rstrip()
         # Reuse the current local-language answers, so fees and deadlines are
         # never independently maintained in the short index.
         selected=[article(item) for item in ordered if bool(JA.search(item[0]))==ja and
