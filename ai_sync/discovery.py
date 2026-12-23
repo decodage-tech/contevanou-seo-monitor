@@ -50,6 +50,11 @@ def check_robots(text, host, paths):
         raise ValueError("missing storefront robots group or standard sitemap")
     if any("sitemap-supplement" in url and url != SUPPLEMENT for url in robots.sitemaps):
         raise ValueError("stale supplemental sitemap")
-    for agent in ("Googlebot", "OAI-SearchBot", "ChatGPT-User"):
-        if not all(robots.can_fetch(agent, path) for path in paths):
+    for agent in ("Googlebot", "OAI-SearchBot", "ChatGPT-User", "bingbot", "Claude-SearchBot", "PerplexityBot"):
+        denied=[path for path in paths if not robots.can_fetch(agent,path)]
+        print("ROBOTS_SEARCH",host,agent,"allowed",len(paths)-len(denied),"of",len(paths),flush=True)
+        if denied and agent in ("Googlebot", "OAI-SearchBot", "ChatGPT-User"):
             raise ValueError("discovery path disallowed for " + agent)
+        if denied:
+            print("ROBOTS_REVIEW",host,agent,denied,flush=True)
+    print("ROBOTS_SUPPLEMENT",host,"declared" if SUPPLEMENT in robots.sitemaps else "not declared",flush=True)
