@@ -115,13 +115,13 @@ CORE_SOURCE_PATTERNS={
         "collections/battery-replacement":(r"1,?100",r"1,?650",r"税込",r"他店",r"防水検査"),
         "pages/refund-returns":(r"到着日.{0,20}3日以内",r"初期不良",r"破損"),
         "pages/shipping":(r"日本国内.{0,20}(?:のみ|限定|限り)",),
-        "pages/access":(r"4-28-7|4丁目28-7",r"11:00",r"19:30",r"水曜",r"駐車場",r"駐輪場"),
+        "pages/access":(r"4-28-7|4丁目28-7",r"11:00",r"19:30",r"水曜",r"店舗周辺にコインパーキングが多数あります",r"駐輪場所"),
     },
     "en":{
         "collections/battery-replacement":(r"1,?100",r"1,?650",r"(?:include tax|tax.inclusive)",r"other retailers",r"water.resistance"),
         "pages/refund-returns":(r"three calendar days|3 calendar days",r"delivery date as day (?:one|1)",r"defective",r"damaged"),
         "pages/shipping":(r"Japan only|only within Japan|limited to Japan",r"do not ship internationally|domestic shipping"),
-        "pages/access":(r"4-28-7",r"11:00",r"7:30|19:30",r"Wednesday",r"do not have dedicated parking or bicycle parking"),
+        "pages/access":(r"4-28-7",r"11:00",r"7:30|19:30",r"Wednesday",r"several paid parking lots near the boutique",r"bicycle parking"),
         "pages/japan-tax-free-watch-jewelry-dealer":(r"November 1, 2026",r"90 days",r"customs confirmation",r"tax.inclusive",r"passport"),
     },
 }

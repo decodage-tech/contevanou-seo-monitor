@@ -101,7 +101,7 @@ class Checks(TestCase):
                 self.assertIn(heading,body)
                 self.assertIn("税込1,100円〜" if ja else "starts at JPY 1,100",body)
                 self.assertIn("到着日を含め3日以内" if ja else "within three calendar days",body)
-                self.assertIn("専用駐車場・駐輪場はありません" if ja else "no dedicated car or bicycle parking",body)
+                self.assertIn("店舗周辺にコインパーキングが多数あります" if ja else "several paid parking lots near the boutique",body)
                 self.assertIn("購入日から90日以内" if ja else "within 90 days of purchase",body)
                 for path in ("/collections/battery-replacement","/pages/refund-returns","/pages/shipping","/pages/access"):
                     self.assertIn("https://"+h+path,body)
@@ -109,6 +109,18 @@ class Checks(TestCase):
                 self.assertIn("https://"+other+"/llms.txt",body)
                 self.assertIn("https://www.nta.go.jp/taxes/shiraberu/taxanswer/shohi/6559.htm",body)
             self.assertIn("https://"+h+"/collections/battery-replacement",links)
+
+    def test_parking_requires_published_local_guidance(self):
+        from sources import CORE_SOURCE_PATTERNS, core_source_matches
+        for lang,good,bad in (
+            ("ja","店舗周辺にコインパーキングが多数あります。","専用駐車場・駐輪場をご用意しております。"),
+            ("en","There are several paid parking lots near the boutique.",
+             "Dedicated car and bicycle parking is available for customers.")):
+            pattern=CORE_SOURCE_PATTERNS[lang]["pages/access"][-2]
+            self.assertEqual(core_source_matches(good.encode(),(pattern,)),[])
+            self.assertEqual(core_source_matches(bad.encode(),(pattern,)),[pattern])
+            with self.assertRaises(Abort):
+                scrub(bad)
 
     def test_core_source_checks_ignore_scripts_and_normalize_text(self):
         from sources import core_source_matches
