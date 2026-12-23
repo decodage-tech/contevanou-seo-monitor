@@ -1,5 +1,7 @@
 """Validate canonical storefront links and retrieve public bot network lists."""
 import ipaddress
+from html.parser import HTMLParser
+import unicodedata
 import json
 import re
 import time
@@ -104,3 +106,60 @@ def check_map():
             url.path.startswith("/maps")):
         raise ValueError("map destination not verified")
 
+
+
+# Check current first-party source text before publishing core summaries.
+# These are targeted assertions, not a claim that every FAQ was fact-checked.
+CORE_SOURCE_PATTERNS={
+    "ja":{
+        "collections/battery-replacement":(r"1,?100",r"1,?650",r"税込",r"他店",r"防水検査"),
+        "pages/refund-returns":(r"到着日.{0,20}3日以内",r"初期不良",r"破損"),
+        "pages/shipping":(r"日本国内.{0,20}(?:のみ|限定|限り)",),
+        "pages/access":(r"4-28-7|4丁目28-7",r"11:00",r"19:30",r"水曜",r"駐車場",r"駐輪場"),
+    },
+    "en":{
+        "collections/battery-replacement":(r"1,?100",r"1,?650",r"(?:include tax|tax.inclusive)",r"other retailers",r"water.resistance"),
+        "pages/refund-returns":(r"three calendar days|3 calendar days",r"delivery date as day (?:one|1)",r"defective",r"damaged"),
+        "pages/shipping":(r"Japan only|only within Japan|limited to Japan",r"do not ship internationally|domestic shipping"),
+        "pages/access":(r"4-28-7",r"11:00",r"7:30|19:30",r"Wednesday",r"do not have dedicated parking or bicycle parking"),
+        "pages/japan-tax-free-watch-jewelry-dealer":(r"November 1, 2026",r"90 days",r"customs confirmation",r"tax.inclusive",r"passport"),
+    },
+}
+
+class VisibleText(HTMLParser):
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.parts=[]
+        self.hidden=0
+
+    def handle_starttag(self,tag,attrs):
+        if tag in ("script","style","template"):
+            self.hidden+=1
+
+    def handle_endtag(self,tag):
+        if tag in ("script","style","template"):
+            self.hidden=max(0,self.hidden-1)
+
+    def handle_data(self,data):
+        if not self.hidden:
+            self.parts.append(data)
+
+def core_source_matches(body,patterns):
+    parser=VisibleText()
+    parser.feed(body.decode("utf-8"))
+    content=unicodedata.normalize("NFKC"," ".join(parser.parts))
+    content=re.sub(r"\s+"," ",content)
+    return [pattern for pattern in patterns if not re.search(pattern,content,re.I)]
+
+def validate_core_fact_sources():
+    for lang,host in zip(("ja","en"),DOMAINS):
+        for path,patterns in CORE_SOURCE_PATTERNS[lang].items():
+            url="https://"+host+"/"+path
+            time.sleep(1.2)
+            code,headers,body=request(url)
+            if code!=200 or headers.get_content_type()!="text/html":
+                raise ValueError("core fact source unavailable "+url)
+            missing=core_source_matches(body,patterns)
+            print("FACT_SOURCE",lang,path,"checks",len(patterns),"missing",len(missing),flush=True)
+            if missing:
+                raise ValueError("core fact source changed "+url)
