@@ -4,6 +4,7 @@ from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
 import hashlib
 import json
+import os
 import re
 import sys
 import time
@@ -20,10 +21,10 @@ MAP = "https://maps.app.goo.gl/fsUGbYdsc6HW1zq17"
 UCP = "/.well-known/ucp"
 PROFILE = "https://shopify.dev/ucp/agent-profiles/examples/draft/ask.json"
 UA = "CONTEVANOU-Sync-Verification/1.0 (store-operated test)"
-ASK_INTERVAL = 20
-ASK_LANGUAGE_PAUSE = 120
+ASK_INTERVAL = int(os.environ.get('CONTEVANOU_ASK_INTERVAL', '20'))
+ASK_LANGUAGE_PAUSE = int(os.environ.get('CONTEVANOU_ASK_LANGUAGE_PAUSE', '120'))
 ASK_RATE_RETRIES = 3
-ASK_MAX_RETRY_WAIT = 1800
+ASK_MAX_RETRY_WAIT = int(os.environ.get('CONTEVANOU_ASK_MAX_RETRY_WAIT', '1800'))
 QUESTIONS = [
     ("access", "コントワーヌの店舗住所と初台駅東口、参宮橋駅、新宿駅からの徒歩時間は？",
      "What is your boutique address and walking time from Hatsudai East Exit, Sangubashi and Shinjuku?",
@@ -200,18 +201,19 @@ def mcp_with_rate_retry(endpoint, number, question, lang, topic):
                   "attempt",attempt+1,"wait_seconds",delay,flush=True)
             time.sleep(delay)
 
-def ask(endpoint,lang,topics=QUESTIONS):
+def ask(endpoint,lang,topics=QUESTIONS,raise_on_throttle=False):
     mcp_with_rate_retry(endpoint,1,None,lang,"tools/list")
     print("CHECK",lang,"tools/list HTTP 200 ask_business")
     got=passed=recovered=0
     attempted=0
+    throttle=None
     for i,(topic,ja,en,patterns) in enumerate(topics,2):
         attempted+=1
         time.sleep(ASK_INTERVAL)
         try:
             for attempt in range(2):
                 if attempt:
-                    time.sleep(10)
+                    time.sleep(max(10,ASK_INTERVAL))
                 start=time.monotonic()
                 s=mcp_with_rate_retry(endpoint,i+100*attempt,ja if lang=="ja" else en,lang,topic)
                 elapsed=round(1000*(time.monotonic()-start))
@@ -228,13 +230,18 @@ def ask(endpoint,lang,topics=QUESTIONS):
                 print("::warning::Ask answer missing expected information for "+lang+" "+topic)
         except urllib.error.HTTPError as e:
             print("ASK",lang,topic,"HTTP",e.code)
-            if e.code in (401,403,429):
+            if e.code==429:
+                throttle=e
+                break
+            if e.code in (401,403):
                 break
         except Exception as e:
             print("ASK",lang,topic,type(e).__name__)
     if attempted<len(topics):
         print("ASK_NOT_RUN",lang,[topic[0] for topic in topics[attempted:]],flush=True)
     print("SUMMARY",lang,"responses",got,"matched",passed,"of",len(topics),"after content retry",recovered,flush=True)
+    if throttle is not None and raise_on_throttle:
+        raise throttle
     return got==passed==len(topics)
 
 def verify(expected=None, questions=False, strict=False, booking=False):
@@ -299,7 +306,16 @@ def verify(expected=None, questions=False, strict=False, booking=False):
             if index and not booking:
                 time.sleep(ASK_LANGUAGE_PAUSE)
             try:
-                ok &= ask(endpoint,lang,topics)
+                ok &= ask(endpoint,lang,topics,raise_on_throttle=True)
+            except urllib.error.HTTPError as e:
+                print("ASK_TRANSPORT_FAILURE",lang,"HTTP",e.code,flush=True)
+                ok=False
+                if e.code==429:
+                    # Both languages use the same discovered endpoint. Do not send
+                    # further requests when the server has asked us to stop.
+                    for pending in list(endpoints)[index+1:]:
+                        print("ASK_NOT_RUN",pending,[topic[0] for topic in topics],flush=True)
+                    break
             except Exception as e:
                 print("ASK",lang,"tools/list failed",type(e).__name__)
                 ok=False
