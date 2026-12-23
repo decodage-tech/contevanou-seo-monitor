@@ -67,6 +67,30 @@ class Checks(TestCase):
                 self.assertEqual(content.count(SUPPLEMENT),1)
         self.assertEqual(manifest["count"],600)
         self.assertIn("https://en.contevanou.com/pages/japan-tax-free-watch-jewelry-dealer",links)
+    def test_priority_facts_are_language_matched_source_linked_and_validated(self):
+        rows=[row(i) for i in range(600)]
+        ja="電池交換は日本ブランド1,100円、外国ブランド1,650円です。"
+        en="Battery replacement is JPY 1,100 for Japanese-brand watches and JPY 1,650 for foreign-brand watches."
+        wrong="Battery replacement is 1,650 for Japanese watches and 1,100 for foreign watches."
+        for i,title,answer,host in (
+            (1,"腕時計の電池交換料金は？",ja,DOMAINS[0]),
+            (2,"How much does battery replacement cost?",en,DOMAINS[1]),
+            (4,"Battery fees?",wrong,DOMAINS[1])):
+            rows[i].update(title=title,answer=answer,
+                           refs=json.dumps(["https://"+host+"/collections/battery-replacement"]))
+        _,files,_=build(rows,{h:["https://"+SHOP+"/api/ucp/mcp","2026-08-25"] for h in DOMAINS})
+        for host,answer,other,heading,visitor in (
+            (DOMAINS[0],ja,en,"## 店舗・サービスの重要情報","## 訪日旅行者向け時計購入ガイド"),
+            (DOMAINS[1],en,ja,"## Essential store and service facts","## Tokyo watch shopping guide")):
+            for path in ("/agents.md","/llms.txt","/llms-full.txt"):
+                body=files[host+path].decode()
+                section=body.split(heading,1)[1].split(visitor,1)[0]
+                self.assertIn(answer,section)
+                self.assertNotIn(other,section)
+                self.assertNotIn(wrong,section)
+                self.assertIn("https://"+host+"/collections/battery-replacement",section)
+                self.assertLess(body.index(heading),body.index(visitor))
+
     def test_discovery_and_robots(self):
         info={h:["https://"+SHOP+"/api/ucp/mcp","2026-08-25"] for h in DOMAINS}
         info[DOMAINS[1]][1]="2026-04-08"
