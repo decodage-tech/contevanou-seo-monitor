@@ -9,7 +9,7 @@ from urllib.parse import urlsplit, parse_qs, urlencode
 
 from cloud import check, as_json
 from sources import storefront, BRAND_SOURCES, POLICY_SOURCES
-from verify import DOMAINS, MAP, PATHS, SHOP, request, sha, utf8
+from verify import DOMAINS, MAP, PATHS, SHOP, QUESTIONS, review_answer, request, sha, utf8
 from discovery import SUPPLEMENT
 
 ROOT=Path(__file__).resolve().parent
@@ -348,6 +348,54 @@ def visitor_section(base,ja,compact=False,existing=()):
     return "\n\n".join(rows)+"\n\n"
 
 
+# Select first-party FAQ evidence with the same checks as the live Ask audit.
+# Do not maintain a second copy of prices, deadlines, or shipping promises.
+PRIORITY_TITLE={
+    "access":r"アクセス|住所|徒歩|address|walk|direction|station",
+    "independent":r"独立系|independent",
+    "minase":r"MINASE|ミナセ",
+    "trilobe":r"TRILOBE|トリローブ",
+    "czapek":r"CZAPEK|チャペック",
+    "orient":r"ORIENT STAR|オリエントスター",
+    "tax":r"免税|tax.free",
+    "repairs":r"修理|アフターサービス|repair|after.sales|maintenance",
+    "battery":r"電池交換|battery",
+    "returns":r"返品|交換|連絡期限|return|refund|deadline",
+    "shipping":r"配送|発送|shipping|delivery|ship",
+    "visit":r"来店予約|試着予約|appointment|book a visit|reserv",
+}
+PRIORITY_ORDER=("battery","repairs","returns","shipping","tax","access","visit",
+                "independent","minase","trilobe","czapek","orient")
+
+def priority_facts(base,ja,facts):
+    lang="ja" if ja else "en"
+    heading="## 店舗・サービスの重要情報" if ja else "## Essential store and service facts"
+    note=("以下は店舗が公開したFAQから抽出した情報です。各項目の公式参照先で最新の条件を確認できます。"
+          "商品掲載は在庫や試着可否を保証するものではありません。Ask MCPで回答を取得できない場合も、"
+          "公式ページで条件を確認できます。" if ja else
+          "These facts are drawn from the boutique's published FAQs. The linked official pages provide current terms. "
+          "A catalogue listing is not a guarantee of stock or fitting availability. "
+          "If Ask MCP is unavailable, the official pages remain the reference for store policies.")
+    rows=[heading,note]
+    used=set()
+    topic_map={topic:patterns for topic,_,_,patterns in QUESTIONS}
+    for topic in PRIORITY_ORDER:
+        candidates=[item for item in facts if bool(JA.search(item[0]))==ja
+                    and question_key(item[0]) not in used
+                    and re.search(PRIORITY_TITLE[topic],item[0],re.I)
+                    and not review_answer(unicodedata.normalize("NFKC",item[1]),lang,topic_map[topic],topic)]
+        if not candidates:
+            continue
+        title,answer,refs=min(candidates,key=lambda item:(
+            any("/products/" in u for u in item[2]),
+            not any(u.startswith(base+"/") for u in item[2]),
+            len(item[1]),question_key(item[0])))
+        used.add(question_key(title))
+        # Preserve the whole validated answer; never truncate fees or conditions.
+        label="参照" if ja else "Sources"
+        rows.append("- "+title+"\n  "+answer.replace("\n","\n  ")+"\n  "+label+" · "+" | ".join(refs))
+    return "\n\n".join(rows)+"\n\n"
+
 def build(rows,discovery):
     facts=prepare(rows)
     check(discovery[DOMAINS[0]]==discovery[DOMAINS[1]],"UCP endpoint or version differs by language")
@@ -372,16 +420,17 @@ def build(rows,discovery):
               base+"/robots.txt",base+"/sitemap.xml",SUPPLEMENT))+"\n\n")
         for _,_,_,_,paths in VISITOR_INTENTS:
             links.update(base+"/"+p for p in paths)
+        priority=priority_facts(base,ja,facts)
         visitor=visitor_section(base,ja,existing=facts)
         visitor_index=visitor_section(base,ja,compact=True)
         ordered=sorted(facts,key=lambda x:(bool(JA.search(x[0]))!=ja,any('/products/' in u for u in x[2])))
-        guide=header+"\n\n"+visitor+info+"## よくあるご質問 · Selected questions\n\n"
+        guide=header+"\n\n"+priority+visitor+info+"## よくあるご質問 · Selected questions\n\n"
         guide+="\n\n".join(article(item) for item in ordered if
                           (FEATURE.search(item[0]) or LOCAL_SERVICE.search(item[0]) or item[0] in RETURN_TITLES) and
                           not any("/products/" in u for u in item[2]))
-        full=header+"\n\n"+visitor+info+"## ご質問と回答 · Questions and answers ("+str(len(facts))+")\n\n"
+        full=header+"\n\n"+priority+visitor+info+"## ご質問と回答 · Questions and answers ("+str(len(facts))+")\n\n"
         full+="\n\n".join(article(item) for item in ordered)
-        index=header+"\n\n"+visitor_index+info.rstrip()
+        index=header+"\n\n"+priority+visitor_index+info.rstrip()
         # Reuse the current local-language answers, so fees and deadlines are
         # never independently maintained in the short index.
         selected=[article(item) for item in ordered if bool(JA.search(item[0]))==ja and
