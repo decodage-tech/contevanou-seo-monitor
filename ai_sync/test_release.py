@@ -179,6 +179,23 @@ class Checks(TestCase):
             self.assertEqual(comparison_guides(base,False,rows),("",""))
         self.assertEqual(comparison_guides("https://www.contevanou.com",True,[item]),("",""))
 
+    def test_warranty_and_borealis_use_their_own_references(self):
+        from build import comparison_guides
+        for lang,domain in zip(("ja","en"),DOMAINS):
+            base="https://"+domain
+            ja=lang=="ja"
+            for title,paths in (
+                ("RK-BS0002S BM9908 "+("保証" if ja else "warranty"),
+                 ("/products/rk-bs0002s","/products/bm9908","/pages/inquiry")),
+                ("GMBO26AW "+("防水" if ja else "water resistance"),
+                 ("/products/gmbo26aw","/collections/awake","/pages/inquiry"))):
+                refs=[base+p for p in paths]
+                item=(title,"\n".join(refs),refs)
+                full,compact=comparison_guides(base,ja,[item])
+                self.assertEqual(full.count(title),1)
+                self.assertEqual(compact.count(title),1)
+                self.assertEqual(comparison_guides(base,ja,[(title,item[1],list(reversed(refs)))]),("",""))
+
     def test_discovery_and_robots(self):
         info={h:["https://"+SHOP+"/api/ucp/mcp","2026-08-25"] for h in DOMAINS}
         info[DOMAINS[1]][1]="2026-04-08"

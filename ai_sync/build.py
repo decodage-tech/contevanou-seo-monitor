@@ -556,6 +556,10 @@ COMPARISON_PATHS=(
      ("products/ald-g-st03-brn-r-gbkl","products/gmbo26aw","pages/inquiry")),
     (("BAMBI","CASSIS"),
      ("collections/bambi","collections/cassis","pages/inquiry")),
+    (("RK-BS0002S","BM9908","保証|warranty"),
+     ("products/rk-bs0002s","products/bm9908","pages/inquiry")),
+    (("GMBO26AW","防水|water resistance"),
+     ("products/gmbo26aw","collections/awake","pages/inquiry")),
     (("タイムグラファー|timegrapher",),
      ("collections/battery-replacement","pages/access","pages/inquiry")),
 )
