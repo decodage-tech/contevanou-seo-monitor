@@ -65,6 +65,26 @@ class AskRateLimitTests(unittest.TestCase):
             self.assertFalse(verify.ask("endpoint","en",topics))
             self.assertEqual(mcp.call_count,5)
 
+    def test_one_hour_retry_after(self):
+        with patch.object(verify,"ASK_MAX_RETRY_WAIT",3900), patch.object(verify,"mcp",side_effect=[error(headers={"Retry-After":"3600"}),"valid"]) as mcp, patch.object(verify.time,"sleep") as sleep:
+            self.assertEqual(verify.mcp_with_rate_retry("endpoint",4,"question","en","repairs"),"valid")
+            self.assertEqual(mcp.call_count,2)
+            sleep.assert_called_once_with(3600)
+
+    def test_throttle_propagates_to_bilingual_audit(self):
+        topics=[("battery","ja","battery",[r"battery"]),("shipping","ja","shipping",[r"Japan only"])]
+        with patch.object(verify,"mcp",side_effect=[None,error(headers={"Retry-After":"7200"})]) as mcp, patch.object(verify.time,"sleep"):
+            with self.assertRaises(urllib.error.HTTPError) as ctx:
+                verify.ask("endpoint","en",topics,raise_on_throttle=True)
+            self.assertEqual(ctx.exception.code,429)
+            self.assertEqual(mcp.call_count,2)
+
+    def test_content_recheck_respects_pacing(self):
+        topics=[("battery","ja","battery",[r"battery",r"1,?100"])]
+        with patch.object(verify,"ASK_INTERVAL",240), patch.object(verify,"mcp",side_effect=[None,"battery","battery 1100"]), patch.object(verify.time,"sleep") as sleep:
+            self.assertTrue(verify.ask("endpoint","en",topics))
+            self.assertEqual([c.args[0] for c in sleep.call_args_list],[240,240])
+
     def test_answer_validation_stays_strict(self):
         topics=[("battery","ja","battery",[r"battery",r"1,?100"])]
         with patch.object(verify,"mcp",side_effect=[None,"battery","battery"]), patch.object(verify.time,"sleep"):
