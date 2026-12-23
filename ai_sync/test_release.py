@@ -148,6 +148,24 @@ class Checks(TestCase):
                     self.assertIn(base+"/"+target,links)
                 self.assertLess(body.index(heading),body.index("## 公式ページで確認した基本情報" if ja else "## Core facts from official pages"))
 
+    def test_published_comparisons_only_once_and_same_language(self):
+        from build import comparison_guides
+        base="https://en.contevanou.com"
+        urls=[base+p for p in ("/products/641-407","/products/rk-bs0002s","/pages/visit-reservation")]
+        title="How do 641.407 and RK-BS0002S differ?"
+        item=(title,"Compare the dials.\n"+"\n".join(urls),urls)
+        full,short=comparison_guides(base,False,[item])
+        self.assertIn("Compare the dials.",full)
+        self.assertNotIn("Compare the dials.",short)
+        self.assertEqual(short.count(title),1)
+        for url in urls:
+            self.assertEqual(short.count(url),1)
+            self.assertEqual(full.count(url),1)
+        for rows in ([],[item,item],[(title,"No references.",urls)],
+                     [(title,item[1],urls[:-1])],[("時計 641.407 RK-BS0002S",item[1],urls)]):
+            self.assertEqual(comparison_guides(base,False,rows),("",""))
+        self.assertEqual(comparison_guides("https://www.contevanou.com",True,[item]),("",""))
+
     def test_discovery_and_robots(self):
         info={h:["https://"+SHOP+"/api/ucp/mcp","2026-08-25"] for h in DOMAINS}
         info[DOMAINS[1]][1]="2026-04-08"

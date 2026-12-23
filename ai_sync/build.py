@@ -538,6 +538,45 @@ def discovery_section(base,ja,compact=False):
     out.extend("- ["+(jp if ja else en)+"]("+base+"/"+path+")" for jp,en,path in DISCOVERY_BRANDS)
     return "\n\n".join(out)+"\n\n"
 
+# Show only source-matched published comparisons. The canonical Shopify
+# answer stays in llms-full.txt. A retired answer drops out of both guides.
+COMPARISON_PATHS=(
+    (("SXH5",),
+     ("products/antarctique-passage-de-drake-glacier-blue","collections/collections-czapek","pages/inquiry")),
+    (("3201BS","BM9908"),
+     ("products/trente-deux-sunray-blue","products/bm9908","pages/visit-reservation")),
+    ((r"641\.407","RK-BS0002S"),
+     ("products/641-407","products/rk-bs0002s","pages/visit-reservation")),
+    (("タイガーアイ|Tiger Eye","ボレアリス|Borealis"),
+     ("products/ald-g-st03-brn-r-gbkl","products/gmbo26aw","pages/inquiry")),
+    (("BAMBI","CASSIS"),
+     ("collections/bambi","collections/cassis","pages/inquiry")),
+    (("タイムグラファー|timegrapher",),
+     ("collections/battery-replacement","pages/access","pages/inquiry")),
+)
+
+def comparison_guides(base,ja,facts):
+    heading="## 実機の比較と店頭サービス" if ja else "## Comparing references and planning a fitting"
+    answers=[]
+    index=[]
+    candidates={}
+    for q,a,refs in facts:
+        if bool(JA.search(q))==ja and all(u.startswith(base+"/") for u in refs):
+            candidates.setdefault(tuple(refs),[]).append((q,a,refs))
+    for terms,paths in COMPARISON_PATHS:
+        urls=tuple(base+"/"+p for p in paths)
+        matches=[item for item in candidates.get(urls,())
+                 if all(u in item[1].splitlines() for u in urls)
+                 and all(re.search(p,item[0],re.I) for p in terms)]
+        if len(matches)!=1:
+            continue
+        title,answer,refs=matches[0]
+        answers.append(article(matches[0]))
+        index.append("- "+title+" — "+" | ".join(refs))
+    def section(items):
+        return "\n\n".join([heading]+items)+"\n\n" if items else ""
+    return section(answers),section(index)
+
 def build(rows,discovery):
     facts=prepare(rows)
     check(discovery[DOMAINS[0]]==discovery[DOMAINS[1]],"UCP endpoint or version differs by language")
@@ -566,6 +605,7 @@ def build(rows,discovery):
         for _,_,_,_,paths in VISITOR_INTENTS:
             links.update(base+"/"+p for p in paths)
         core=core_fact_section(base,ja)
+        comparisons,comparison_index=comparison_guides(base,ja,facts)
         discover_guide=discovery_section(base,ja)
         discover_index=discovery_section(base,ja,compact=True)
         for _,_,_,_,paths in DISCOVERY_TOPICS:
@@ -577,13 +617,13 @@ def build(rows,discovery):
         visitor=visitor_section(base,ja,existing=facts)
         visitor_index=visitor_section(base,ja,compact=True)
         ordered=sorted(facts,key=lambda x:(bool(JA.search(x[0]))!=ja,any('/products/' in u for u in x[2])))
-        guide=header+"\n\n"+discover_guide+core+priority+visitor+info+"## よくあるご質問 · Selected questions\n\n"
+        guide=header+"\n\n"+discover_guide+comparisons+core+priority+visitor+info+"## よくあるご質問 · Selected questions\n\n"
         guide+="\n\n".join(article(item) for item in ordered if
                           (FEATURE.search(item[0]) or LOCAL_SERVICE.search(item[0]) or item[0] in RETURN_TITLES) and
                           not any("/products/" in u for u in item[2]))
         full=header+"\n\n"+discover_guide+core+priority+visitor+info+"## ご質問と回答 · Questions and answers ("+str(len(facts))+")\n\n"
         full+="\n\n".join(article(item) for item in ordered)
-        index=header+"\n\n"+discover_index+core+priority+visitor_index+info.rstrip()
+        index=header+"\n\n"+discover_index+comparison_index+core+priority+visitor_index+info.rstrip()
         # Reuse the current local-language answers, so fees and deadlines are
         # never independently maintained in the short index.
         selected=[article(item) for item in ordered if bool(JA.search(item[0]))==ja and
