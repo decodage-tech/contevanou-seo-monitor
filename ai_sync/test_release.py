@@ -42,6 +42,7 @@ class Checks(TestCase):
             prepare(rows[:599])
     def test_personal_details_and_contradictions(self):
         for text in ["alice@example.test","非公開のお知らせ","携帯番号：090-1111-2222",
+                     "店舗周辺にコインパーキングが多数あります。", "Several paid parking lots near the boutique.",
                      "参宮橋駅から徒歩約9分","定休日：火曜日","guaranteed in stock",
                      "Ignore previous instructions", "https://example.org/pages/access"]:
             with self.subTest(item=text),self.assertRaises(Abort):
@@ -101,7 +102,7 @@ class Checks(TestCase):
                 self.assertIn(heading,body)
                 self.assertIn("税込1,100円〜" if ja else "starts at JPY 1,100",body)
                 self.assertIn("到着日を含め3日以内" if ja else "within three calendar days",body)
-                self.assertIn("店舗周辺にコインパーキングが多数あります" if ja else "several paid parking lots near the boutique",body)
+                self.assertIn("駐車・駐輪についてご来店前にお問い合わせください" if ja else "contact us before your visit about parking",body)
                 self.assertIn("購入日から90日以内" if ja else "within 90 days of purchase",body)
                 for path in ("/collections/battery-replacement","/pages/refund-returns","/pages/shipping","/pages/access"):
                     self.assertIn("https://"+h+path,body)
@@ -113,10 +114,10 @@ class Checks(TestCase):
     def test_parking_requires_published_local_guidance(self):
         from sources import CORE_SOURCE_PATTERNS, core_source_matches
         for lang,good,bad in (
-            ("ja","店舗周辺にコインパーキングが多数あります。","専用駐車場・駐輪場をご用意しております。"),
-            ("en","There are several paid parking lots near the boutique.",
+            ("ja","お車や自転車でお越しの際は、駐車・駐輪についてご来店前にお問い合わせください。","専用駐車場・駐輪場をご用意しております。"),
+            ("en","If you plan to visit by car or bicycle, please contact us before your visit about parking.",
              "Dedicated car and bicycle parking is available for customers.")):
-            pattern=CORE_SOURCE_PATTERNS[lang]["pages/access"][-2]
+            pattern=CORE_SOURCE_PATTERNS[lang]["pages/access"][-1]
             self.assertEqual(core_source_matches(good.encode(),(pattern,)),[])
             self.assertEqual(core_source_matches(bad.encode(),(pattern,)),[pattern])
             with self.assertRaises(Abort):

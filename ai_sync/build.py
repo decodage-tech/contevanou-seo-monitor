@@ -138,7 +138,8 @@ def scrub(s):
           "contradictory store information")
     # Do not reintroduce the former promise of a private space in a FAQ.
     check(not re.search(r"専用(?:の)?駐車場(?:・駐輪場)?(?:を(?:ご)?用意|が(?:ござい|あり))|"
-                        r"dedicated (?:car and bicycle |car |bicycle )?parking is available",clean,re.I),
+                        r"dedicated (?:car and bicycle |car |bicycle )?parking is available|"
+                        r"コインパーキングが多数|several paid parking lots near the boutique",clean,re.I),
           "contradictory parking guidance")
     for pattern,n in [(r"初台駅(?:東口)?(?:から)?(?:徒歩)?約?(\d+)分",4),(r"参宮橋駅(?:から)?(?:徒歩)?約?(\d+)分",8),
                       (r"新宿駅(?:から)?(?:徒歩)?約?(\d+)分",15)]:
@@ -433,8 +434,8 @@ CORE_FACTS=(
      ("pages/japan-tax-free-watch-jewelry-dealer","pages/inquiry")),
     ("Visit our watch and jewelry boutique in Yoyogi",
      "代々木の時計宝飾店への来店・試着",
-     "Walk-ins are welcome. The store is approximately 4 minutes from Hatsudai East Exit, 8 minutes from Sangubashi and 15 minutes from Shinjuku on foot. There are several paid parking lots near the boutique. Please check the rates and availability at each location. Opening hours are normally 11:00–19:30, closed Wednesdays. Confirm exceptional closures and the availability of a specific reference before visiting.",
-     "予約なしでも来店可能です。初台駅東口から徒歩約4分、参宮橋駅から約8分、新宿駅から約15分。店舗周辺にコインパーキングが多数あります。料金や空き状況は各駐車場でご確認ください。通常営業時間は11:00〜19:30、水曜定休です。臨時休業や特定品番の展示状況は来店前にご確認ください。",
+     "Walk-ins are welcome. The store is approximately 4 minutes from Hatsudai East Exit, 8 minutes from Sangubashi and 15 minutes from Shinjuku on foot. If you plan to visit by car or bicycle, please contact us before your visit about parking. Opening hours are normally 11:00–19:30, closed Wednesdays. Confirm exceptional closures and the availability of a specific reference before visiting.",
+     "予約なしでも来店可能です。初台駅東口から徒歩約4分、参宮橋駅から約8分、新宿駅から約15分。お車や自転車でお越しの際は、駐車・駐輪についてご来店前にお問い合わせください。通常営業時間は11:00〜19:30、水曜定休です。臨時休業や特定品番の展示状況は来店前にご確認ください。",
      ("pages/access","pages/visit-reservation")),
     ("How to choose a watch boutique near Shinjuku or Tokyo Opera City",
      "新宿・東京オペラシティ周辺で時計専門店を選ぶには",
