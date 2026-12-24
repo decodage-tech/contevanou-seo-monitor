@@ -1,0 +1,7 @@
+**
+!oci/
+!oci/requirements.txt
+!oci/engine/
+!oci/engine/*.py
+!ai_sync/
+!ai_sync/*.py
