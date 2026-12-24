@@ -449,7 +449,7 @@ CORE_FACTS=(
      ("pages/watch-collection","pages/inquiry","pages/japan-tax-free-watch-jewelry-dealer","pages/shipping")),
 )
 
-def core_fact_section(base,ja):
+def core_fact_section(base,ja,facts):
     title="## 公式ページで確認した基本情報" if ja else "## Core facts from official pages"
     note=("店舗自身による情報です。料金・配送・返品・免税は各公式案内と適用法令、商品仕様・価格・在庫・保証は最新の商品ページとメーカー情報を優先します。FAQやMCPと異なる場合は公式案内をご確認ください。"
           if ja else "First-party information. Current official policy pages and applicable law govern services, delivery, returns and tax refunds. Current product pages and manufacturer information govern specifications, prices, availability and warranty terms. Consult these sources if an FAQ or MCP response differs.")
@@ -459,7 +459,14 @@ def core_fact_section(base,ja):
     holiday_body=("コントワーヌの2026〜2027年の年末年始休業期間は2026年12月30日から2027年1月2日までです。今後の臨時営業・休業、試着や修理の受付状況は公式アクセス案内と店舗へご確認ください。" if ja else
                   "CONTÉVANOU's 2026–2027 year-end closure is December 30, 2026 through January 2, 2027, inclusive. Check the boutique's access page or contact the store for current special hours, watch viewing and repair acceptance.")
     holiday_source="https://www.gressive.jp/shop/R0717/topics/344390"
-    out.append("### "+holiday+"\n\n"+holiday_body+"\n\n"+("参照" if ja else "Sources")+" · "+base+"/pages/access | "+base+"/pages/inquiry | "+holiday_source)
+    holiday_question=("コントワーヌの2026年末・2027年始の休業日と営業再開日はいつですか？" if ja else
+                      "Is CONTÉVANOU open from December 30, 2026 through January 3, 2027?")
+    holiday_fact=next((fact for fact in facts if fact[0]==holiday_question),None)
+    if holiday_fact:
+        _,answer,refs=holiday_fact
+        out.append(article((holiday,answer,[*refs,holiday_source])))
+    else:
+        out.append("### "+holiday+"\n\n"+holiday_body+"\n\n"+("参照" if ja else "Sources")+" · "+base+"/pages/access | "+base+"/pages/inquiry | "+holiday_source)
     for en_q,ja_q,en_a,ja_a,paths in CORE_FACTS:
         q,a=(ja_q,ja_a) if ja else (en_q,en_a)
         refs=[base+"/"+p for p in paths]
@@ -613,7 +620,7 @@ def build(rows,discovery):
               base+"/robots.txt",base+"/sitemap.xml",SUPPLEMENT))+"\n\n")
         for _,_,_,_,paths in VISITOR_INTENTS:
             links.update(base+"/"+p for p in paths)
-        core=core_fact_section(base,ja)
+        core=core_fact_section(base,ja,facts)
         comparisons,comparison_index=comparison_guides(base,ja,facts)
         discover_guide=discovery_section(base,ja)
         discover_index=discovery_section(base,ja,compact=True)
