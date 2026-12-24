@@ -51,6 +51,29 @@ class Checks(TestCase):
                     "https://www.contevanou.com/pages/%2Fadmin"]:
             with self.assertRaises(Abort):
                 safe_url(url)
+    def test_store_identity_regression_in_all_six_documents(self):
+        from build import normalize_store_identity, obsolete_identity
+        cases=(
+            ("Established in 1973, CONTÉVANOU is an authorized watch retailer.",
+             "CONTÉVANOU is an authorized watch retailer."),
+            ("CONTÉVANOU, an authorized retailer established in 1973 in Yoyogi, Tokyo, welcomes enquiries.",
+             "CONTÉVANOU, an authorized retailer in Yoyogi, Tokyo, welcomes enquiries."),
+            ("1973年創業の時計宝飾正規販売店コントワーヌではご相談を承ります。",
+             "時計宝飾正規販売店コントワーヌではご相談を承ります。"),
+        )
+        rows=[row(i) for i in range(600)]
+        for idx,(old,new) in zip((0,2,1),cases):
+            with self.subTest(old=old):
+                self.assertEqual(normalize_store_identity(old),new)
+                self.assertFalse(obsolete_identity(new))
+                rows[idx]["answer"]=old
+        self.assertTrue(obsolete_identity("CONTÉVANOU, established in 1973, is an authorized retailer."))
+        _,files,_=build(rows,{h:["https://"+SHOP+"/api/ucp/mcp","2026-08-25"] for h in DOMAINS})
+        self.assertEqual(len(files),6)
+        for route,data in files.items():
+            with self.subTest(route=route):
+                self.assertFalse(obsolete_identity(data.decode()))
+
     def test_verified_public_references_and_visitor_guide(self):
         for u in ("https://www.contevanou.com/policies/refund-policy", "https://www.czapek.com/sxh1", "https://www.czapek.com/czapek-watchmaking"):
             self.assertEqual(safe_url(u),u)
