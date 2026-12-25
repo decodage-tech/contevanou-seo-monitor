@@ -1,0 +1,66 @@
+name: CONTÉVANOU Ask MCP case thickness and product links
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/contevanou-case-thickness.yml']
+permissions:
+  contents: read
+concurrency:
+  group: contevanou-ask-live-audit
+  cancel-in-progress: false
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 22
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Check four references in Japanese and English
+        env:
+          PYTHONPATH: ai_sync
+          CONTEVANOU_ASK_MAX_RETRY_WAIT: '95'
+        run: |
+          python3 - <<'PY'
+          import re, time, urllib.parse
+          from verify import DOMAINS, UCP, discover, request, mcp_with_rate_retry
+          
+          # Keep the expected measurements out of the actual shopper questions.
+          models = [
+              ('RAYMOND WEIL', '2925-PC5-65001', '9.25', '10.25'),
+              ('MeisterSinger', 'PDS901B', '11.7', '10.7'),
+              ('MeisterSinger', 'PDS917G', '11.7', '10.7'),
+              ('MeisterSinger', 'AR908BL', '12.3', '12.43'),
+          ]
+          def contains_mm(answer, value):
+              return bool(re.search(r'(?<![\d.])' + re.escape(value) + r'0*\s*(?:mm|ミリ|millimet)', answer, re.I))
+          
+          count = 0
+          passed = 0
+          for idx, lang in enumerate(('ja', 'en')):
+              host = DOMAINS[idx]
+              endpoint = discover(request('https://' + host + UCP)[2])
+              mcp_with_rate_retry(endpoint, 100 + idx, None, lang, 'tools/list')
+              for brand, ref, expected, retired in models:
+                  if count:
+                      time.sleep(42)
+                  count += 1
+                  if lang == 'ja':
+                      question = f'{brand} {ref} のケース厚は何mmですか？ ケース径と区別し、参照した日本語の公式商品ページ（{host}）の完全なURLを末尾に記載してください。'
+                  else:
+                      question = f'What is the case thickness in mm of the {brand} {ref}? Please distinguish thickness from diameter and cite the full English product page URL on {host}.'
+                  answer = mcp_with_rate_retry(endpoint, count, question, lang, ref)
+                  normalized = re.sub(r'(?<=\d),(?=\d)', '.', answer.replace('*', ''))
+                  right = contains_mm(normalized, expected)
+                  old = contains_mm(normalized, retired)
+                  language = bool(re.search('[ぁ-んァ-ン]', answer)) == (lang == 'ja')
+                  paths = [urllib.parse.urlsplit(u) for u in re.findall(r'https://[^\s<>\]\)）】]+', answer)]
+                  linked = any(p.hostname == host and p.path.rstrip('/.。') == '/products/' + ref.lower() for p in paths)
+                  passed += int(right and not old and language and linked)
+                  print('CASE_CHECK', lang, ref, 'correct', right, 'retired', old, 'language', language,
+                        'product_url', linked, 'measurements', re.findall(r'\d+(?:\.\d+)?\s*(?:mm|ミリ|millimet)', normalized, re.I)[:6], flush=True)
+          print('CASE_SUMMARY', passed, 'passed of', count, flush=True)
+          if passed != count:
+              raise SystemExit('Review the failed measurement, language or reference checks above.')
+          PY
