@@ -1,0 +1,53 @@
+name: CONTÉVANOU holiday and dispatch answer checks
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/contevanou-seasonal-answers.yml']
+permissions:
+  contents: read
+concurrency:
+  group: contevanou-ask-live-audit
+  cancel-in-progress: false
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Check public holiday, reopening and domestic dispatch answers without collecting personal data
+        env:
+          PYTHONPATH: ai_sync
+          CONTEVANOU_ASK_MAX_RETRY_WAIT: '95'
+        run: |
+          python3 - <<'PY'
+          import re, time
+          from verify import DOMAINS, UCP, discover, request, mcp_with_rate_retry
+          checks = [
+              ('ja','holiday','2026年末から2027年始のコントワーヌの休業期間と営業再開日はいつですか？',
+               [r'12月30日', r'1月0?2日', r'1月0?3日', r'休業|休み|閉店']),
+              ('en','holiday','What are the 2026–2027 year-end closure dates and when does the boutique reopen?',
+               [r'Dec(?:ember)?\.?\s+30|30\s+Dec', r'Jan(?:uary)?\.?\s+0?2\b|2\s+Jan', r'Jan(?:uary)?\.?\s+0?3\b|3\s+Jan', r'clos']),
+              ('en','dispatch','How soon do you ship an in-stock watch after payment confirmation, and can you deliver outside Japan?',
+               [r'(?:\b(?:one|1|a|next)\s+(?:business|working)\s+day|next business day)', r'payment', r'(?:only|limited to|exclusively).{0,40}Japan|Japan.{0,25}only|(?:do not|cannot|don.t|no).{0,42}(?:international|overseas|outside Japan)']),
+          ]
+          matches = urls = replies = 0
+          for i,(lang,topic,q,patterns) in enumerate(checks,1):
+              host = DOMAINS[lang=='en']
+              ep = discover(request('https://'+host+UCP)[2])
+              if i > 1:
+                  time.sleep(42)
+              answer = mcp_with_rate_retry(ep,i,q,lang,topic)
+              replies += 1
+              found = [bool(re.search(p,answer,re.I)) for p in patterns]
+              if topic == 'dispatch':
+                  found.append(not re.search(r'\b(?:3|three)\s+(?:business|working) days',answer,re.I))
+              ref = bool(re.search(r'https://(?:www|en|reserve)\.contevanou\.com/',answer,re.I))
+              matches += all(found)
+              urls += ref
+              print('CHECK',lang,topic,'criteria',found,'official_url',ref,flush=True)
+          print('SUMMARY replies',replies,'matched',matches,'with_url',urls)
+          raise SystemExit(0 if matches == len(checks) else 1)
+          PY
