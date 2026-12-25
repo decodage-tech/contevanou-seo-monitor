@@ -1,0 +1,118 @@
+name: CONTÉVANOU public product and offer validation
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/contevanou-product-offers.yml']
+permissions:
+  contents: read
+concurrency:
+  group: contevanou-public-product-offers
+  cancel-in-progress: false
+jobs:
+  inspect:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 27
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Validate published product pairs without altering the catalog or submitting sitemaps
+        env:
+          PYTHONPATH: ai_sync
+        run: |
+          python3 - <<'PY'
+          from collections import Counter
+          from concurrent.futures import ThreadPoolExecutor
+          from decimal import Decimal
+          from html import unescape
+          from urllib.parse import urlsplit
+          import hashlib,json,re,time
+          from sources import catalog,storefront
+          from verify import DOMAINS,request
+          paths={h:set() for h in DOMAINS}
+          for url in catalog():
+              u=urlsplit(url)
+              if (u.hostname in paths and u.path.startswith('/products/') and storefront(url)
+                      and not re.search(r'/appointment$|secret',u.path,re.I)):
+                  paths[u.hostname].add(u.path)
+          if not all(1<=len(ps)<=600 for ps in paths.values()):
+              raise SystemExit("Check sitemap product volume")
+          print("SITEMAP MERCHANDISE",*[len(paths[h]) for h in DOMAINS],"unpaired",len(set.symmetric_difference(*paths.values())),flush=True)
+          def attr(t,k):
+              m=re.search(r'\s'+k+r'''\s*=\s*["']([^"']+)["']''',t,re.I)
+              return unescape(m[1]) if m else ''
+          def check(h,p):
+              url="https://"+h+p
+              code,headers,data=request(url,limit=6_000_000,timeout=20)
+              if code in (401,403,429,503):
+                  raise SystemExit("Stop on HTTP "+str(code))
+              if code!=200:
+                  return str(code),["http"],{}
+              s=data.decode('utf8')
+              issues=[]
+              links=re.findall(r'<link\s[^>]*>',s,re.I)
+              if [attr(t,'href') for t in links if attr(t,'rel')=='canonical']!=[url]:
+                  issues.append("canonical")
+              if 'https://'+DOMAINS[1-DOMAINS.index(h)]+p not in {attr(t,'href') for t in links if attr(t,'hreflang')}:
+                  issues.append("other-language")
+              if 'noindex' in headers.get("X-Robots-Tag","").lower() or any('noindex' in attr(t,'content').lower() for t in re.findall(r'<meta\s[^>]*>',s,re.I) if attr(t,'name').lower() in ('robots','googlebot')):
+                  issues.append("noindex")
+              items=[]
+              for v in re.findall(r'''<script\b[^>]*?type=["']application/ld\+json["'][^>]*>(.*?)</script>''',s,re.I|re.S):
+                  try:
+                      d=json.loads(v)
+                  except ValueError:
+                      issues.append('json-error')
+                      continue
+                  items.extend(d if isinstance(d,list) else d.get('@graph',[d]) if isinstance(d,dict) else [])
+              ps=[x for x in items if isinstance(x,dict) and x.get('@type') in ('Product','ProductGroup')]
+              if len(ps)!=1:
+                  return "200",issues+['product-count'],{}
+              item=(ps[0].get('hasVariant') or ps)[0]
+              of=item.get('offers') or []
+              of=of if isinstance(of,list) else [of]
+              if len(of)!=1 or of[0].get('@type')!='Offer':
+                  return "200",issues+['offer-count'],{}
+              offer=of[0]
+              if offer.get('priceCurrency')!='JPY':
+                  issues.append('currency')
+              price=Decimal(str(offer.get('price') or '0'))
+              if price<=0 or price!=int(price):
+                  issues.append('price')
+              stock=str(offer.get('availability','')).split('/')[-1]
+              if stock not in ('InStock','OutOfStock','PreOrder','BackOrder','SoldOut','LimitedAvailability'):
+                  issues.append('availability')
+              return "200",issues,dict(price=str(int(price)),availability=stock,sku=str(item.get('sku') or ''),mpn=str(item.get('mpn') or ''),gtin=str(next((item[t] for t in ('gtin','gtin13','gtin12','gtin14','gtin8') if item.get(t)),'')))
+          def dig(records,field):
+              return hashlib.sha256(''.join(p+'\t'+r[field]+'\n' for p,r in sorted(records.items())).encode()).hexdigest()
+          def inspect(h):
+              stats=Counter()
+              result={}
+              for i,p in enumerate(sorted(paths[h])):
+                  begin=time.monotonic()
+                  try:
+                      code,issues,r=check(h,p)
+                  except Exception as e:
+                      code,issues,r="incomplete",[type(e).__name__],{}
+                  stats['status-'+code]+=1
+                  if r:
+                      result[p]=r
+                  if issues:
+                      stats.update(set(issues))
+                      if stats['problems']<25:
+                          print('REVIEW',h,p,issues,flush=True)
+                      stats['problems']+=1
+                  if (i+1)%50==0:
+                      print('CHECKED',h,i+1,flush=True)
+                  time.sleep(max(0,1.25-(time.monotonic()-begin)))
+              print('SUMMARY',h,json.dumps(dict(stats),sort_keys=True),len(result),flush=True)
+              for field in ('price','availability','sku','mpn','gtin'):
+                  print('FIELD',h,field,sum(bool(r[field]) for r in result.values()),dig(result,field),flush=True)
+              return result
+          with ThreadPoolExecutor(max_workers=2) as pool:
+              ja,en=pool.map(inspect,DOMAINS)
+          for field in ('price','availability','sku','mpn','gtin'):
+              bad=[p for p in sorted(ja.keys()&en.keys()) if ja[p][field]!=en[p][field]]
+              print('MISMATCH',field,len(bad),bad[:15])
+          PY
