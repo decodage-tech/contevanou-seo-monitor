@@ -59,12 +59,28 @@ jobs:
           ]
           def contains_mm(answer, value):
               return bool(re.search(r'(?<![\d.])' + re.escape(value) + r'0*\s*(?:mm|ミリ|millimet)', answer, re.I))
-          
+
+          def check_case(answer, lang, host, ref, expected, retired, label='CASE_CHECK'):
+              normalized = re.sub(r'(?<=\d),(?=\d)', '.', answer.replace('*', ''))
+              right = contains_mm(normalized, expected)
+              old = contains_mm(normalized, retired)
+              language = bool(re.search('[ぁ-んァ-ン]', answer)) == (lang == 'ja')
+              paths = [urllib.parse.urlsplit(u) for u in re.findall(r'https://[^\s<>\]\)）】]+', answer)]
+              linked = any(p.hostname == host and p.path.rstrip('/.。') == '/products/' + ref.lower() for p in paths)
+              print('URL_COUNTS', lang, ref, 'total', len(paths), 'locale_match',
+                    sum(p.hostname == host for p in paths), 'any_locale_item',
+                    sum(p.path.rstrip('/.。') == '/products/' + ref.lower() for p in paths), flush=True)
+              print(label, lang, ref, 'correct', right, 'retired', old, 'language', language,
+                    'product_url', linked, 'measurements', re.findall(r'\d+(?:\.\d+)?\s*(?:mm|ミリ|millimet)', normalized, re.I)[:6], flush=True)
+              return right and not old and language and linked
+
           count = 0
           passed = 0
+          endpoints = {}
           for idx, lang in enumerate(('ja', 'en')):
               host = DOMAINS[idx]
               endpoint = discover(request('https://' + host + UCP)[2])
+              endpoints[lang] = endpoint
               mcp_with_rate_retry(endpoint, 100 + idx, None, lang, 'tools/list')
               for brand, ref, expected, retired in models:
                   if count:
@@ -77,26 +93,24 @@ jobs:
                   wanted = 'https://' + host + '/products/' + ref.lower()
                   answer = mcp_with_rate_retry(endpoint, count, question, lang, ref)
                   wanted = None
-                  normalized = re.sub(r'(?<=\d),(?=\d)', '.', answer.replace('*', ''))
-                  right = contains_mm(normalized, expected)
-                  old = contains_mm(normalized, retired)
-                  language = bool(re.search('[ぁ-んァ-ン]', answer)) == (lang == 'ja')
-                  paths = [urllib.parse.urlsplit(u) for u in re.findall(r'https://[^\s<>\]\)）】]+', answer)]
-                  linked = any(p.hostname == host and p.path.rstrip('/.。') == '/products/' + ref.lower() for p in paths)
-                  print('URL_COUNTS', lang, ref, 'total', len(paths), 'locale_match',
-                        sum(p.hostname == host for p in paths), 'any_locale_item',
-                        sum(p.path.rstrip('/.。') == '/products/' + ref.lower() for p in paths), flush=True)
-                  passed += int(right and not old and language and linked)
-                  print('CASE_CHECK', lang, ref, 'correct', right, 'retired', old, 'language', language,
-                        'product_url', linked, 'measurements', re.findall(r'\d+(?:\.\d+)?\s*(?:mm|ミリ|millimet)', normalized, re.I)[:6], flush=True)
+                  passed += int(check_case(answer, lang, host, ref, expected, retired))
           print('CASE_SUMMARY', passed, 'passed of', count, flush=True)
+          # Rephrase the failed case without giving the model the store domain.
+          time.sleep(42)
+          _, ref, expected, retired = next(model for model in models if model[1] == 'PDS917G')
+          question = 'マイスタージンガーのパンゲア PDS917Gは、ケース厚が何mmですか？ 日本語の商品ページのURLも教えてください。'
+          answer = mcp_with_rate_retry(endpoints['ja'], 201, question, 'ja', ref)
+          rechecked = check_case(answer, 'ja', DOMAINS[0], ref, expected, retired, 'CASE_RECHECK')
+
           # Resolve the separate booking-path warning without sending a reservation.
           time.sleep(42)
           booking_question = next(x[2] for x in verify.QUESTIONS if x[0] == 'visit')
-          booking = mcp_with_rate_retry(endpoint, 301, booking_question, 'en', 'visit')
+          booking = mcp_with_rate_retry(endpoints['en'], 301, booking_question, 'en', 'visit')
           booking_paths = [urllib.parse.urlsplit(u) for u in re.findall(r'https://[^\s<>\]\)）】]+', booking)]
           print('BOOKING_EN', 'info', any(p.hostname == DOMAINS[1] and p.path.rstrip('/.') == '/pages/visit-reservation' for p in booking_paths),
                 'direct', any(p.hostname == 'reserve.contevanou.com' for p in booking_paths), 'link_count', len(booking_paths), flush=True)
           if passed != count:
               raise SystemExit('Review the failed measurement, language or reference checks above.')
+          if not rechecked:
+              raise SystemExit('PDS917G Japanese recheck failed the measurement, language or product URL check.')
           PY
