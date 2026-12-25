@@ -136,15 +136,25 @@ class Checks(TestCase):
 
     def test_parking_requires_published_local_guidance(self):
         from sources import CORE_SOURCE_PATTERNS, core_source_matches
-        for lang,good,bad in (
-            ("ja","お車や自転車でお越しの際は、駐車・駐輪についてご来店前にお問い合わせください。","専用駐車場・駐輪場をご用意しております。"),
-            ("en","If you plan to visit by car or bicycle, please contact us before your visit about parking.",
+        for lang, car, bike, help_text, old, conflict in (
+            ("ja", "店舗の近くにコインパーキングが数か所ございますので、そちらをご利用ください。",
+             "自転車でお越しのお客様には、駐輪場をご用意しております。",
+             "場所がご不明な際は、どうぞ<a>お気軽にお問い合わせください</a>。",
+             "駐車・駐輪についてご来店前にお問い合わせください。",
+             "専用駐車場・駐輪場をご用意しております。"),
+            ("en", "If you’re driving, you’ll find several paid parking lots near our boutique.",
+             "Bicycle parking is available on site.",
+             "If you need directions, please feel free to <a>contact us</a>.",
+             "Please contact us before your visit about parking.",
              "Dedicated car and bicycle parking is available for customers.")):
-            pattern=CORE_SOURCE_PATTERNS[lang]["pages/access"][-1]
-            self.assertEqual(core_source_matches(good.encode(),(pattern,)),[])
-            self.assertEqual(core_source_matches(bad.encode(),(pattern,)),[pattern])
+            pattern = CORE_SOURCE_PATTERNS[lang]["pages/access"][-1]
+            good = f"<p>{car}</p><p>{bike}</p><p>{help_text}</p>"
+            self.assertEqual(core_source_matches(good.encode(), (pattern,)), [])
+            for bad in (old, conflict, good + conflict, car + bike, bike + help_text,
+                        car + help_text, "<script>" + good + "</script>"):
+                self.assertEqual(core_source_matches(bad.encode(), (pattern,)), [pattern])
             with self.assertRaises(Abort):
-                scrub(bad)
+                scrub(conflict)
 
     def test_core_source_checks_ignore_scripts_and_normalize_text(self):
         from sources import core_source_matches
