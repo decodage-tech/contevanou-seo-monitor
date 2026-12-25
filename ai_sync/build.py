@@ -616,6 +616,30 @@ def comparison_guides(base,ja,facts):
         return "\n\n".join([heading]+items)+"\n\n" if items else ""
     return section(answers),section(index)
 
+# Reuse the two published Japanese direction answers in the shorter guides.
+# The full file already contains them in its bilingual FAQ.
+MAP_QUESTIONS_JA=("Googleマップの経路を教えてください。",
+                  "車でコントワーヌに向かう際のGoogleマップの経路は？")
+
+def directions_ja(facts):
+    index={q:(q,a,refs) for q,a,refs in facts if q in MAP_QUESTIONS_JA}
+    cards=[]
+    for q in MAP_QUESTIONS_JA:
+        if q not in index:
+            continue
+        _,answer,refs=index[q]
+        check(MAP in answer and "https://www.contevanou.com/pages/access" in refs,
+              "Japanese directions must include the official map and access page")
+        if q==MAP_QUESTIONS_JA[1]:
+            check(any(u in answer and u.startswith("https://www.google.com/maps/dir/?")
+                      and parse_qs(urlsplit(u).query).get("travelmode")==["driving"]
+                      for u in refs),"missing official driving link")
+        cards.append(article(index[q]))
+    if not cards:
+        return ""
+    return "## コントワーヌへのアクセス・Googleマップの経路案内\n\n"+"\n\n".join(cards)+"\n\n"
+
+
 def build(rows,discovery):
     facts=prepare(rows)
     check(discovery[DOMAINS[0]]==discovery[DOMAINS[1]],"UCP endpoint or version differs by language")
@@ -656,13 +680,14 @@ def build(rows,discovery):
         visitor=visitor_section(base,ja,existing=facts)
         visitor_index=visitor_section(base,ja,compact=True)
         ordered=sorted(facts,key=lambda x:(bool(JA.search(x[0]))!=ja,any('/products/' in u for u in x[2])))
-        guide=header+"\n\n"+discover_guide+comparisons+core+priority+visitor+info+"## よくあるご質問 · Selected questions\n\n"
+        directions=directions_ja(facts) if ja else ""
+        guide=header+"\n\n"+directions+discover_guide+comparisons+core+priority+visitor+info+"## よくあるご質問 · Selected questions\n\n"
         guide+="\n\n".join(article(item) for item in ordered if
                           (FEATURE.search(item[0]) or LOCAL_SERVICE.search(item[0]) or item[0] in RETURN_TITLES) and
                           not any("/products/" in u for u in item[2]))
         full=header+"\n\n"+discover_guide+core+priority+visitor+info+"## ご質問と回答 · Questions and answers ("+str(len(facts))+")\n\n"
         full+="\n\n".join(article(item) for item in ordered)
-        index=header+"\n\n"+discover_index+comparison_index+core+priority+visitor_index+info.rstrip()
+        index=header+"\n\n"+directions+discover_index+comparison_index+core+priority+visitor_index+info.rstrip()
         # Reuse the current local-language answers, so fees and deadlines are
         # never independently maintained in the short index.
         selected=[article(item) for item in ordered if bool(JA.search(item[0]))==ja and

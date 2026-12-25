@@ -136,6 +136,32 @@ class Checks(TestCase):
                 self.assertIn("https://www.nta.go.jp/taxes/shiraberu/taxanswer/shohi/6559.htm",body)
             self.assertIn("https://"+h+"/collections/battery-replacement",links)
 
+    def test_directions_ja_use_only_published_answers_and_verified_links(self):
+        from build import MAP_QUESTIONS_JA
+        from verify import MAP
+        from urllib.parse import quote
+        access="https://www.contevanou.com/pages/access"
+        link="https://www.google.com/maps/dir/?api=1&destination="+quote("渋谷区代々木4丁目28-7 西参道テラスE1")+"&travelmode=driving"
+        questions=[dict(row(901),title=MAP_QUESTIONS_JA[0],answer="店舗地図 "+MAP,
+                        refs=json.dumps([access,MAP])),
+                   dict(row(903),title=MAP_QUESTIONS_JA[1],answer="自動車ルート "+link+"\n店舗地図 "+MAP,
+                        refs=json.dumps([access,MAP,link]))]
+        rows=[row(i) for i in range(600)]
+        profile={h:["https://"+SHOP+"/api/ucp/mcp","2026-08-25"] for h in DOMAINS}
+        _,files,_=build(rows+questions,profile)
+        for path in ("/agents.md","/llms.txt","/llms-full.txt"):
+            text=files[DOMAINS[0]+path].decode()
+            for q in MAP_QUESTIONS_JA:
+                self.assertEqual(text.count("### "+q+"\n"),1)
+            self.assertIn(link,text)
+        for path in ("/agents.md","/llms.txt"):
+            self.assertNotIn(MAP_QUESTIONS_JA[0],files[DOMAINS[1]+path].decode())
+        _,hidden,_=build(rows+[dict(q,published="false") for q in questions],profile)
+        for body in hidden.values():
+            self.assertFalse(any(q in body.decode() for q in MAP_QUESTIONS_JA))
+        with self.assertRaises(Abort):
+            build(rows+[dict(questions[1],answer="店舗地図 "+MAP)],profile)
+
     def test_parking_requires_published_local_guidance(self):
         from sources import CORE_SOURCE_PATTERNS, core_source_matches
         for lang, car, bike, help_text, old, conflict in (
