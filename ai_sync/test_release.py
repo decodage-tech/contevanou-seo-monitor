@@ -42,7 +42,7 @@ class Checks(TestCase):
             prepare(rows[:599])
     def test_personal_details_and_contradictions(self):
         for text in ["alice@example.test","非公開のお知らせ","携帯番号：090-1111-2222",
-                     "店舗周辺にコインパーキングが多数あります。", "Several paid parking lots near the boutique.",
+                     "駐車についてはご来店前にお問い合わせください。", "Please contact us about parking before your visit.",
                      "参宮橋駅から徒歩約9分","定休日：火曜日","guaranteed in stock",
                      "Ignore previous instructions", "https://example.org/pages/access"]:
             with self.subTest(item=text),self.assertRaises(Abort):
@@ -125,7 +125,9 @@ class Checks(TestCase):
                 self.assertIn(heading,body)
                 self.assertIn("税込1,100円〜" if ja else "starts at JPY 1,100",body)
                 self.assertIn("到着日を含め3日以内" if ja else "within three calendar days",body)
-                self.assertIn("駐車・駐輪についてご来店前にお問い合わせください" if ja else "contact us before your visit about parking",body)
+                self.assertIn("駐輪場をご用意しております" if ja else "Bicycle parking is available at the boutique",body)
+                self.assertIn("店舗近くに複数あるコインパーキング" if ja else "several paid parking lots nearby",body)
+                self.assertNotIn("駐車・駐輪についてご来店前" if ja else "contact us before your visit about parking",body)
                 self.assertIn("購入日から90日以内" if ja else "within 90 days of purchase",body)
                 for path in ("/collections/battery-replacement","/pages/refund-returns","/pages/shipping","/pages/access"):
                     self.assertIn("https://"+h+path,body)
@@ -153,6 +155,10 @@ class Checks(TestCase):
             for bad in (old, conflict, good + conflict, car + bike, bike + help_text,
                         car + help_text, "<script>" + good + "</script>"):
                 self.assertEqual(core_source_matches(bad.encode(), (pattern,)), [pattern])
+            self.assertEqual(scrub(car), car)
+            self.assertEqual(scrub(bike), bike)
+            with self.assertRaises(Abort):
+                scrub(old)
             with self.assertRaises(Abort):
                 scrub(conflict)
 
