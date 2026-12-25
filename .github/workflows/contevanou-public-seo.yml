@@ -1,0 +1,106 @@
+name: CONTÉVANOU parallel public SEO audit
+
+on:
+  push:
+    branches: [main, public-seo-distribution]
+    paths:
+      - .github/workflows/contevanou-public-seo.yml
+      - monitoring/public_seo.py
+  schedule:
+    - cron: '23 17 * * *'
+  workflow_dispatch:
+    inputs:
+      full:
+        description: Inspect all pages
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: contevanou-public-seo
+  cancel-in-progress: false
+
+env:
+  ENGINE_REF: '207ec5b4ede71ff27873d46174a6deca7afc9069'
+  PIP_DISABLE_PIP_VERSION_CHECK: '1'
+  PYTHONUNBUFFERED: '1'
+
+jobs:
+  sitemaps:
+    if: github.repository == 'decodage-tech/contevanou-seo-monitor'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    outputs:
+      inventory: ${{ steps.inventory.outputs.inventory }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ env.ENGINE_REF }}
+          path: monitor-runtime
+          persist-credentials: false
+      - name: Install robots.txt parser
+        run: >-
+          python3 -m pip install --no-deps --only-binary=:all:
+          --target "$RUNNER_TEMP/seo-deps" 'Protego==0.5.0'
+      - name: Build one shared sitemap inventory
+        id: inventory
+        env:
+          PYTHONPATH: ${{ runner.temp }}/seo-deps:${{ github.workspace }}/monitor-runtime/oci
+        run: python3 monitoring/public_seo.py discover
+
+  storefront:
+    needs: sitemaps
+    name: SEO (${{ matrix.locale }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        locale: [ja, en]
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ env.ENGINE_REF }}
+          path: monitor-runtime
+          persist-credentials: false
+      - name: Install robots.txt parser
+        run: >-
+          python3 -m pip install --no-deps --only-binary=:all:
+          --target "$RUNNER_TEMP/seo-deps" 'Protego==0.5.0'
+      - name: Inspect this storefront
+        env:
+          PYTHONPATH: ${{ runner.temp }}/seo-deps:${{ github.workspace }}/monitor-runtime/oci
+          CONTEVANOU_INVENTORY: ${{ needs.sitemaps.outputs.inventory }}
+          LOCALE: ${{ matrix.locale }}
+          MODE: ${{ (github.event_name == 'schedule' || inputs.full == true) && 'full' || 'smoke' }}
+        run: python3 monitoring/public_seo.py inspect --locale "$LOCALE" --mode "$MODE" --output "$RUNNER_TEMP/storefront-report.json"
+      - name: Encrypt the report with the existing operations recipient
+        id: protected_report
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: |
+          report="$RUNNER_TEMP/storefront-report.json"
+          if [[ -s "$report" ]]; then
+            openssl x509 -in ai_sync/recipient.crt -checkend 0 -noout
+            gzip -nc "$report" | openssl cms -encrypt -binary -aes-256-gcm -outform DER -out "$RUNNER_TEMP/seo-report.cms" ai_sync/recipient.crt
+            test "$(stat -c %s "$RUNNER_TEMP/seo-report.cms")" -le 1048576
+            printf 'ready=true\n' >> "$GITHUB_OUTPUT"
+          fi
+      - name: Retain the encrypted report
+        if: ${{ !cancelled() && steps.protected_report.outputs.ready == 'true' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: seo-${{ matrix.locale }}-encrypted
+          path: ${{ runner.temp }}/seo-report.cms
+          if-no-files-found: error
+          retention-days: 3
+          compression-level: 0
