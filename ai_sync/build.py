@@ -11,6 +11,7 @@ from cloud import check, as_json
 from sources import storefront, BRAND_SOURCES, POLICY_SOURCES
 from verify import DOMAINS, MAP, PATHS, SHOP, QUESTIONS, review_answer, request, sha, utf8
 from discovery import SUPPLEMENT
+from map_directions import GUIDE as MAP_GUIDE_JA
 
 ROOT=Path(__file__).resolve().parent
 QUERY=(ROOT/"facts.graphql").read_text(encoding="utf-8")
@@ -681,7 +682,8 @@ def build(rows,discovery):
         visitor_index=visitor_section(base,ja,compact=True)
         ordered=sorted(facts,key=lambda x:(bool(JA.search(x[0]))!=ja,any('/products/' in u for u in x[2])))
         directions=directions_ja(facts) if ja else ""
-        guide=header+"\n\n"+directions+discover_guide+comparisons+core+priority+visitor+info+"## よくあるご質問 · Selected questions\n\n"
+        map_help=MAP_GUIDE_JA if directions else ""
+        guide=header+"\n\n"+directions+map_help+discover_guide+comparisons+core+priority+visitor+info+"## よくあるご質問 · Selected questions\n\n"
         guide+="\n\n".join(article(item) for item in ordered if
                           (FEATURE.search(item[0]) or LOCAL_SERVICE.search(item[0]) or item[0] in RETURN_TITLES) and
                           not any("/products/" in u for u in item[2]))

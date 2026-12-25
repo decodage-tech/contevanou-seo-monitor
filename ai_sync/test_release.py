@@ -136,6 +136,38 @@ class Checks(TestCase):
                 self.assertIn("https://www.nta.go.jp/taxes/shiraberu/taxanswer/shohi/6559.htm",body)
             self.assertIn("https://"+h+"/collections/battery-replacement",links)
 
+    def test_map_requests_keep_the_intended_destination_and_route(self):
+        from map_directions import store_query, ask_directions, MAP_QUERY, DRIVE_QUERY, GUIDE
+        for question,expected in (
+            ("Googleマップの経路だけ教えて",MAP_QUERY),
+            ("Googleマップの経路を教えてください。",MAP_QUERY),
+            ("車でコントワーヌに向かう際のGoogleマップの経路は？",DRIVE_QUERY),
+        ):
+            self.assertIn(expected,GUIDE)
+            self.assertEqual(store_query(question,store_confirmed=True),expected)
+            self.assertEqual(store_query(question,store_confirmed=False),question)
+            with patch("map_directions.mcp_with_rate_retry",return_value="no answer") as call:
+                self.assertEqual(ask_directions(question,store_confirmed=True),"no answer")
+                self.assertEqual(call.call_args.args[2],expected)
+        for other in ("初台駅から店舗までのGoogleマップの経路は？","近くの駐車場は？",
+                      "新宿駅へのGoogleマップの経路は？","車椅子で通れる経路を教えて",
+                      "Googleマップで自転車の経路を教えて","電車でのGoogleマップの経路は？"):
+            self.assertEqual(store_query(other,store_confirmed=True),other)
+
+    def test_route_link_keeps_first_party_fallback_distinct(self):
+        from map_directions import directions_link, MAP, DRIVE_LINK
+        with patch("map_directions.ask_directions",return_value="この質問には回答できません。") as call:
+            self.assertIsNone(directions_link("新宿駅へ",store_confirmed=True))
+            self.assertIsNone(directions_link("Googleマップの経路は？",store_confirmed=False))
+            call.assert_not_called()
+            self.assertEqual(directions_link("Googleマップの経路は？",store_confirmed=True),
+                             {"url": MAP, "source": "store_map"})
+            call.return_value=MAP+"wrong"
+            self.assertEqual(directions_link("Googleマップの経路は？",store_confirmed=True)["source"],"store_map")
+            call.return_value="自動車ルート "+DRIVE_LINK
+            self.assertEqual(directions_link("車でのGoogleマップの経路",store_confirmed=True),
+                             {"url": DRIVE_LINK, "source": "ask_business"})
+
     def test_directions_ja_use_only_published_answers_and_verified_links(self):
         from build import MAP_QUESTIONS_JA
         from verify import MAP
@@ -154,6 +186,9 @@ class Checks(TestCase):
             for q in MAP_QUESTIONS_JA:
                 self.assertEqual(text.count("### "+q+"\n"),1)
             self.assertIn(link,text)
+        from map_directions import GUIDE
+        self.assertIn(GUIDE,files[DOMAINS[0]+"/agents.md"].decode())
+        self.assertNotIn(GUIDE,files[DOMAINS[1]+"/agents.md"].decode())
         for path in ("/agents.md","/llms.txt"):
             self.assertNotIn(MAP_QUESTIONS_JA[0],files[DOMAINS[1]+path].decode())
         _,hidden,_=build(rows+[dict(q,published="false") for q in questions],profile)
