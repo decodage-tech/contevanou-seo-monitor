@@ -554,6 +554,14 @@ def discovery_section(base,ja,compact=False):
 # Show only source-matched published comparisons. The canonical Shopify
 # answer stays in llms-full.txt. A retired answer drops out of both guides.
 COMPARISON_PATHS=(
+    (("VM15-M01YBL-SSB","日本円|yen"),
+     ("products/vm15-m01ybl-ssb","collections/collections-minase","pages/inquiry")),
+    (("BM9908","PDS901B"),
+     ("products/bm9908","products/pds901b","pages/visit-reservation")),
+    (("6156-04","6407-03"),
+     ("products/m2-seven-seas-s-6156-04","products/grand-flieger-6407-03","pages/inquiry")),
+    (("BAMBI","CASSIS","尾錠|buckle"),
+     ("collections/bambi","collections/cassis","collections/strap-collection","pages/inquiry")),
     (("SXH5",),
      ("products/antarctique-passage-de-drake-glacier-blue","collections/collections-czapek","pages/inquiry")),
     (("3201BS","BM9908"),
