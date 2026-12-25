@@ -1,0 +1,72 @@
+name: CONTÉVANOU in-store comparison and reference checks
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/contevanou-fitting-answers.yml']
+permissions:
+  contents: read
+concurrency:
+  group: contevanou-ask-live-audit
+  cancel-in-progress: false
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 16
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Check answers, language and official references independently
+        env:
+          PYTHONPATH: ai_sync
+          CONTEVANOU_ASK_MAX_RETRY_WAIT: '95'
+        run: |
+          python3 - <<'PY'
+          import re, time
+          from verify import DOMAINS, UCP, discover, request, mcp_with_rate_retry
+          # Synthetic shopper questions only. Never store the raw answer or customer information.
+          checks = [
+              ('minase',
+               '渡日前にMINASE 雪平ブルー VM15-M01YBL-SSB の日本円価格と試着を確認したいです。来店予約で取り置きも確定しますか？',
+               'How do I check the price in yen and try on the MINASE VM15-M01YBL-SSB before my trip? Does an appointment guarantee a hold?',
+               [r'円|yen|JPY|¥',r'試着|try|fitting|view',r'確保されません|確定しません|別途|保証.+ません|取り置き.{0,14}別|not.{0,32}(?:hold|reserve|guarantee|secure|set aside)|separately|no guarantee|doesn.t.{0,25}(?:hold|reserve|guarantee)'],
+               ['products/vm15-m01ybl-ssb','collections/collections-minase','pages/inquiry']),
+              ('tutima',
+               'Tutima 6156-04と6407-03の完全巻き上げ時のパワーリザーブはそれぞれ何時間ですか？',
+               'How long do the Tutima 6156-04 and 6407-03 run on a full wind, respectively?',
+               [r'6156-04.{0,120}?(?<!\d)38\s*(?:時間|h)|(?<!\d)38\s*(?:時間|h).{0,55}?6156-04',r'6407-03.{0,120}?(?<!\d)48\s*(?:時間|h)|(?<!\d)48\s*(?:時間|h).{0,55}?6407-03'],
+               ['products/m2-seven-seas-s-6156-04','products/grand-flieger-6407-03']),
+              ('meister',
+               'MeisterSinger BM9908とPDS901Bのケース径はそれぞれ何mmですか？手首で比べたいです。',
+               'What are the case diameters of the MeisterSinger BM9908 and PDS901B? I would like to compare them on my wrist.',
+               [r'BM9908.{0,90}?38\s*mm|38\s*mm.{0,60}?BM9908',r'PDS901B.{0,90}?40\s*mm|40\s*mm.{0,60}?PDS901B'],
+               ['products/bm9908','products/pds901b','pages/visit-reservation']),
+              ('buckle',
+               'BAMBIやCASSISにベルトを交換する場合、今のDバックルを使えるかどうか何を確認しますか？',
+               'Can I keep my folding clasp with a BAMBI or CASSIS watch strap? What should I measure?',
+               [r'幅|width',r'厚|thick',r'留め具|尾錠|バックル|buckle|clasp'],
+               ['collections/bambi','collections/cassis','collections/strap-collection','pages/inquiry'])
+          ]
+          number = total = matched = has_link = 0
+          for idx,lang in enumerate(('ja','en')):
+              host=DOMAINS[idx]
+              endpoint=discover(request('https://'+host+UCP)[2])
+              mcp_with_rate_retry(endpoint,100+idx,None,lang,'tools/list')
+              for topic,ja,en,patterns,paths in checks:
+                  if number:
+                      time.sleep(42)
+                  question=(ja+' 公式参照URLも教えてください。') if idx==0 else (en+' Please include the official reference URL.')
+                  number+=1
+                  answer=mcp_with_rate_retry(endpoint,number,question,lang,topic)
+                  total+=1
+                  language=bool(re.search('[ぁ-んァ-ン]',answer))==(lang=='ja')
+                  facts=[bool(re.search(p,answer,re.I|re.S)) for p in patterns]
+                  refs=[path for path in paths if 'https://'+host+'/'+path in answer]
+                  matched+=language and all(facts)
+                  has_link+=bool(refs)
+                  print('FIT',lang,topic,'language',language,'facts',facts,'source_paths',refs,'characters',len(answer),flush=True)
+          print('SUMMARY replies',total,'language_and_facts',matched,'source_link',has_link)
+          if matched<total or has_link<total:
+              print('::warning::Review missing content and links separately. Ask can omit references.')
+          PY
