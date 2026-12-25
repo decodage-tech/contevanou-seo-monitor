@@ -56,13 +56,21 @@ jobs:
               for topic,ja,en,patterns,paths in checks:
                   if number:
                       time.sleep(42)
-                  question=(ja+' 公式参照URLも教えてください。') if idx==0 else (en+' Please include the official reference URL.')
+                  question=(ja+' 回答の末尾に、日本語の公式商品ページまたは該当する公式ページのURLをhttpsから省略せずに記載してください。') if idx==0 else (en+' Please include the full English product or service URL at the end of the answer.')
                   number+=1
                   answer=mcp_with_rate_retry(endpoint,number,question,lang,topic)
                   total+=1
                   language=bool(re.search('[ぁ-んァ-ン]',answer))==(lang=='ja')
                   facts=[bool(re.search(p,answer,re.I|re.S)) for p in patterns]
+                  urls=re.findall(r'https?://[^\s<>\]\)]+',answer)
                   refs=[path for path in paths if 'https://'+host+'/'+path in answer]
+                  other=[path for path in paths if 'https://'+DOMAINS[1-idx]+'/'+path in answer]
+                  # Differentiate omitted links, a wrong locale and a missing supporting page.
+                  print('SOURCES',lang,topic,'urls',len(urls),'other_locale',other,
+                        'direct_booking','https://reserve.contevanou.com/' in answer,flush=True)
+                  if topic=='minase':
+                      hints=('see the watch','try on','try-on','fitting','on display','view','appointment','wrist','wear','in person','試着','着用','在庫','展示')
+                      print('VISIT_TERMS',lang,[word for word in hints if word in answer.lower()],flush=True)
                   matched+=language and all(facts)
                   has_link+=bool(refs)
                   print('FIT',lang,topic,'language',language,'facts',facts,'source_paths',refs,'characters',len(answer),flush=True)
