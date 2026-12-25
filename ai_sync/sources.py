@@ -30,6 +30,10 @@ def ranges(name):
     return nets
 
 POLICY_SOURCES={f"https://{host}/policies/{path}" for host in DOMAINS for path in ("refund-policy","legal-notice")}
+# The two official appointment links are published in Shopify's bilingual
+# booking FAQs. Preserve the exact locale and check each form directly.
+POLICY_SOURCES |= {"https://reserve.contevanou.com/?lang=ja",
+                   "https://reserve.contevanou.com/?lang=en"}
 BRAND_SOURCES={"https://www.czapek.com/sxh1","https://www.czapek.com/czapek-watchmaking"}
 
 def storefront(url):
