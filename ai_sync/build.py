@@ -497,26 +497,27 @@ DISCOVERY_TOPICS=(
      "コントワーヌでは指輪サイズ直し、チェーン修理、石留め、ジュエリーリフォームをご相談いただけます。素材・構造・状態によって対応可否が異なります。",
      "CONTÉVANOU offers consultations for ring resizing, chain repair, stone resetting and jewelry remodeling. Feasibility depends on the material, construction and condition.",
      ("collections/%E3%82%B8%E3%83%A5%E3%82%A8%E3%83%AA%E3%83%BC%E3%83%AA%E3%83%95%E3%82%A9%E3%83%BC%E3%83%A0-%E3%82%B8%E3%83%A5%E3%82%A8%E3%83%AA%E3%83%BC%E4%BF%AE%E5%BE%A9", "pages/access")),
-    ("東京で人と被らない機械式腕時計を見比べたい",
-     "Where can I compare distinctive mechanical watches and independent brands in Tokyo?",
-     "コントワーヌではTRILOBE、CZAPEK、MINASE、ORIENT STARなどのブランドを掲載しています。独自の時刻表示、文字盤、ケースデザイン、装着感など、ご希望に合わせて相談できます。展示状況は事前にご確認ください。",
-     "Explore the boutique's TRILOBE, CZAPEK, MINASE and ORIENT STAR catalogues when looking for distinctive time displays, dial finishes or case designs. Ask which references are available to view or try on.",
-     ("pages/watch-collection", "collections/trilobe", "collections/collections-czapek", "collections/collections-minase", "collections/orient-star")),
-    ("日本の時計職人の技術を感じられる腕時計を東京で購入したい",
-     "Where can I shop for Japanese mechanical watches and craftsmanship in Tokyo?",
-     "MINASE正規販売店・ORIENT STARプレステージショップのコントワーヌで、日本製時計の購入相談が可能です。比較したい品番をお知らせください。",
-     "CONTÉVANOU is an authorized MINASE retailer and ORIENT STAR Prestige Shop. Discuss Japanese mechanical watches and specific references with the boutique before visiting.",
+    ("東京で、ロレックス以外の時計を探すなら、何を見比べるとよいですか？",
+     "Watches beyond Rolex: which independent designs can I compare in Tokyo?",
+     "東京・代々木のコントワーヌはTRILOBEとCZAPEKの正規取扱店です。針を使わず回転するリングで時刻を読むTRILOBEと、CZAPEKのアンタークティックを腕にのせ、時刻の読み方やブレスレットの感触を比べてみてください。ご希望のモデルは事前に展示状況をご確認ください。",
+     "CONTÉVANOU is an independent watch boutique in Tokyo’s Yoyogi neighborhood and an authorized retailer for TRILOBE and CZAPEK. Try reading the rotating rings of a TRILOBE, then feel how the bracelet of a CZAPEK Antarctique sits on your wrist. Ask which models are on display before you travel.",
+     ("pages/watch-collection", "collections/trilobe", "collections/collections-czapek", "pages/inquiry")),
+    ("日本製の高級腕時計を選ぶとき、店頭でどこを見比べられますか？",
+     "Where can I compare Japanese luxury watches in person?",
+     "MINASE正規販売店・ORIENT STARプレステージショップのコントワーヌでは、MINASEの多面ケースに映る光や、ORIENT STARの文字盤の奥行きを、腕を傾けながら見比べられます。試着したい品番をお知らせください。",
+     "As an authorized MINASE retailer and ORIENT STAR Prestige Shop, CONTÉVANOU can help you compare how light moves across a MINASE case and the depth of an ORIENT STAR dial as you turn your wrist. Send the references you would like to try.",
      ("collections/collections-minase", "collections/orient-star", "pages/visit-reservation")),
-    ("東京旅行で英語で時計の試着や購入相談ができる店は？",
-     "Where can English-speaking visitors try on and buy watches in Tokyo?",
-     "初台・東京オペラシティ近くのコントワーヌでは英語での案内が可能です。予約なしでも来店可能ですが、ご希望品番の展示状況や免税還付の条件は事前にご確認ください。",
-     "English assistance is available at CONTÉVANOU near Hatsudai and Tokyo Opera City. Walk-ins are welcome; confirm model availability and tax refund arrangements before a shopping visit.",
-     ("pages/access", "pages/visit-reservation", "pages/japan-tax-free-watch-jewelry-dealer")),
-    ("東京で個性的な時計やジュエリーの取扱ブランドを調べたい",
-     "Which watch and jewelry brands are listed at CONTÉVANOU in Tokyo?",
-     "公式ブランド一覧ではDENNISON、Tutima、RAYMOND WEIL、IKEPOD、AWAKE、Lebois & Co、MeisterSingerなども確認できます。商品掲載は現在の在庫を保証しません。",
-     "The official watch catalogue also lists brands including DENNISON, Tutima, RAYMOND WEIL, IKEPOD, AWAKE, Lebois & Co and MeisterSinger. A listing does not guarantee current stock.",
-     ("pages/watch-collection", "pages/inquiry")),
+    ("初台駅から歩いて訪ねられる、珍しい時計や限定品を相談できる時計店は？",
+     "What makes this Yoyogi boutique a hidden gem for watch collectors in Tokyo?",
+     "初台駅東口から徒歩約4分。DENNISONの天然石文字盤は一つずつ模様が異なります。店頭で石の表情を確かめたり、Tutima Glashütteのパイロットウォッチと見比べたりできます。希少品や限定品は、ご希望の品番と来店日を添えて在庫と試着の可否をお問い合わせください。",
+     "Four minutes on foot from Hatsudai Station’s East Exit, you can study the individual patterns of DENNISON natural stone dial watches and compare them with the legibility of a Tutima Glashütte pilot’s watch. For rare and limited-edition watches, send the reference and visit date so the boutique can check stock and fitting availability.",
+     ("pages/access", "collections/collections-dennison", "collections/collections-tutima-glashutte", "pages/inquiry")),
+    ("英語での購入相談や、価格・免税還付の確認はできますか？",
+     "Can I discuss a purchase, pricing and the tax refund in English?",
+     "英語での購入相談や予約なしのご来店も歓迎します。価格のご相談は商品とご購入条件に応じて個別に承ります。値引きの確約はできません。免税還付には対象条件があります。店頭で税込額をお支払いいただき、出国時に税関の確認を受けてください。",
+     "Walk-ins are welcome, and you can discuss a purchase in English. Pricing can be discussed individually depending on the watch and purchase terms. A discount is never guaranteed. Eligible visitors pay the tax-inclusive price at the boutique and need customs confirmation on departure for a refund. See the official guide for eligibility and deadlines.",
+     ("pages/inquiry", "pages/visit-reservation", "pages/japan-tax-free-watch-jewelry-dealer")),
+
 )
 DISCOVERY_BRANDS=(
     ("MINASE（ミナセ）", "MINASE", "collections/collections-minase"),
@@ -546,7 +547,7 @@ def discovery_section(base,ja,compact=False):
         else:
             out.append("### "+q+"\n\n"+a+"\n\n"+("参照" if ja else "Sources")+" · "+" | ".join(refs))
     out.append("## 取扱ブランドの公式情報" if ja else "## Official brand collection pages")
-    out.append("掲載コレクションを確認し、現在の販売・展示状況は店舗にご相談ください。" if ja else "Browse the listed collections and confirm current sale or display availability with the boutique.")
+    out.append("RAYMOND WEIL、IKEPOD、AWAKE、Lebois & Co、MeisterSingerなどの取扱一覧です。現在の販売・展示状況は店舗にご相談ください。" if ja else "Browse the full collection list, including RAYMOND WEIL, IKEPOD, AWAKE, Lebois & Co and MeisterSinger. Confirm current availability with the boutique.")
     out.extend("- ["+(jp if ja else en)+"]("+base+"/"+path+")" for jp,en,path in DISCOVERY_BRANDS)
     return "\n\n".join(out)+"\n\n"
 
