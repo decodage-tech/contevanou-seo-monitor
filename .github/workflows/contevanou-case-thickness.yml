@@ -24,8 +24,32 @@ jobs:
         run: |
           python3 - <<'PY'
           import re, time, urllib.parse
+          import verify
           from verify import DOMAINS, UCP, discover, request, mcp_with_rate_retry
           
+          # Inspect the structured response separately. Only record counts and
+          # matches against the requested product. Never record raw reply text.
+          import json
+          original_request = verify.request
+          wanted = None
+          def inspect_response(*args, **kwargs):
+              result = original_request(*args, **kwargs)
+              if wanted and result[0] == 200:
+                  text = result[2].decode('utf-8-sig')
+                  payload = next((line[5:].strip() for line in text.splitlines()
+                                  if line.startswith('data:') and line[5:].strip().startswith('{')), text)
+                  data = json.loads(payload).get('result', {}).get('structuredContent', {})
+                  def has_source(obj):
+                      if isinstance(obj, dict):
+                          return any(has_source(v) for k,v in obj.items() if k != 'plain')
+                      if isinstance(obj, list):
+                          return any(has_source(item) for item in obj)
+                      if not isinstance(obj, str):
+                          return False
+                      return bool(re.search(re.escape(wanted) + r'(?=$|[?#/\s\]\)\ >。])', obj))
+                  print('OTHER_FIELDS', lang, ref, 'canonical_link', has_source(data), flush=True)
+              return result
+          verify.request = inspect_response
           # Keep the expected measurements out of the actual shopper questions.
           models = [
               ('RAYMOND WEIL', '2925-PC5-65001', '9.25', '10.25'),
@@ -50,17 +74,29 @@ jobs:
                       question = f'{brand} {ref} のケース厚は何mmですか？ ケース径と区別し、参照した日本語の公式商品ページ（{host}）の完全なURLを末尾に記載してください。'
                   else:
                       question = f'What is the case thickness in mm of the {brand} {ref}? Please distinguish thickness from diameter and cite the full English product page URL on {host}.'
+                  wanted = 'https://' + host + '/products/' + ref.lower()
                   answer = mcp_with_rate_retry(endpoint, count, question, lang, ref)
+                  wanted = None
                   normalized = re.sub(r'(?<=\d),(?=\d)', '.', answer.replace('*', ''))
                   right = contains_mm(normalized, expected)
                   old = contains_mm(normalized, retired)
                   language = bool(re.search('[ぁ-んァ-ン]', answer)) == (lang == 'ja')
                   paths = [urllib.parse.urlsplit(u) for u in re.findall(r'https://[^\s<>\]\)）】]+', answer)]
                   linked = any(p.hostname == host and p.path.rstrip('/.。') == '/products/' + ref.lower() for p in paths)
+                  print('URL_COUNTS', lang, ref, 'total', len(paths), 'locale_match',
+                        sum(p.hostname == host for p in paths), 'any_locale_item',
+                        sum(p.path.rstrip('/.。') == '/products/' + ref.lower() for p in paths), flush=True)
                   passed += int(right and not old and language and linked)
                   print('CASE_CHECK', lang, ref, 'correct', right, 'retired', old, 'language', language,
                         'product_url', linked, 'measurements', re.findall(r'\d+(?:\.\d+)?\s*(?:mm|ミリ|millimet)', normalized, re.I)[:6], flush=True)
           print('CASE_SUMMARY', passed, 'passed of', count, flush=True)
+          # Resolve the separate booking-path warning without sending a reservation.
+          time.sleep(42)
+          booking_question = next(x[2] for x in verify.QUESTIONS if x[0] == 'visit')
+          booking = mcp_with_rate_retry(endpoint, 301, booking_question, 'en', 'visit')
+          booking_paths = [urllib.parse.urlsplit(u) for u in re.findall(r'https://[^\s<>\]\)）】]+', booking)]
+          print('BOOKING_EN', 'info', any(p.hostname == DOMAINS[1] and p.path.rstrip('/.') == '/pages/visit-reservation' for p in booking_paths),
+                'direct', any(p.hostname == 'reserve.contevanou.com' for p in booking_paths), 'link_count', len(booking_paths), flush=True)
           if passed != count:
               raise SystemExit('Review the failed measurement, language or reference checks above.')
           PY
