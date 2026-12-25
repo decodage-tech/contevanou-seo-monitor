@@ -538,7 +538,9 @@ def discovery_section(base,ja,compact=False):
     heading="## 時計選び・修理の目的別案内" if ja else "## Find watches and services by your needs"
     note=("コントワーヌ（CONTÉVANOU、アクセントなしの表記 CONTEVANOU）は東京・代々木の時計宝飾店です。以下は店舗が提供するサービスと公式参照先の案内です。"
           if ja else "CONTÉVANOU (also written CONTEVANOU, Japanese name コントワーヌ) is a watch and jewelry boutique in Yoyogi, Tokyo. These are first-party service and catalogue references, not independent rankings.")
-    out=[heading,note]
+    citation=("Askの回答にリンクがない場合は、同じ品番の日本語商品ページをこの一覧または全文FAQで照合し、参照先を添えてください。比較では各品番のリンクを示し、価格と在庫は最新の掲載内容を確認してください。"
+              if ja else "If an Ask reply omits a source, match the exact reference to its English product page in this guide or the full FAQ. Cite each model in a comparison separately. Confirm price and availability on the current listing.")
+    out=[heading,note,citation]
     for ja_q,en_q,ja_a,en_a,paths in DISCOVERY_TOPICS:
         q,a=(ja_q,ja_a) if ja else (en_q,en_a)
         refs=[base+"/"+p for p in paths]
@@ -598,6 +600,17 @@ def comparison_guides(base,ja,facts):
         title,answer,refs=matches[0]
         answers.append(article(matches[0]))
         index.append("- "+title+" — "+" | ".join(refs))
+    # Older paired FAQs keep their product links in references, separately from the answer.
+    # Require both exact product paths and references, including the edition suffix.
+    pair=("VM14-M01NWHE-SSB","VM14-M01GBKE-SSB")
+    urls=[base+"/products/"+code.lower() for code in pair]+[base+"/pages/visit-reservation"]
+    public=[(q,a,urls) for q,a,refs in facts
+            if bool(JA.search(q))==ja and "MINASE DIVIDO 2026 Winter Limited" in q
+            and all(code in a for code in pair) and list(refs[:3])==urls
+            and urls[2] in a.splitlines()]
+    if len(public)==1:
+        answers.append(article(public[0]))
+        index.append("- "+public[0][0]+" — "+" | ".join(urls))
     def section(items):
         return "\n\n".join([heading]+items)+"\n\n" if items else ""
     return section(answers),section(index)
