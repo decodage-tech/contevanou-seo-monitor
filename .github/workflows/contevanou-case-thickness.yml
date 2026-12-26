@@ -3,7 +3,9 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
-    paths: ['.github/workflows/contevanou-case-thickness.yml']
+    paths:
+      - '.github/workflows/contevanou-case-thickness.yml'
+      - 'ask_audit/**'
 permissions:
   contents: read
 concurrency:
@@ -17,16 +19,22 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
-      - name: Check four references in Japanese and English
+      - name: Run offline link regression tests
+        run: PYTHONPATH=ai_sync python3 -m unittest discover -s ask_audit -p test_ask_links.py -v
+      - name: Check four references in Japanese and English and the English reservation links
         env:
-          PYTHONPATH: ai_sync
+          PYTHONPATH: ask_audit:ai_sync
           CONTEVANOU_ASK_MAX_RETRY_WAIT: '95'
         run: |
           python3 - <<'PY'
-          import re, time, urllib.parse
+          import time
           import verify
           from verify import DOMAINS, UCP, discover, request, mcp_with_rate_retry
-          
+          from ask_links import (
+              PDS917G_JA, PRODUCT_QUESTION_JA, VISIT_QUESTION_EN, VISIT_INFO_EN,
+              answer_links, has_link, case_result, case_passes, booking_result,
+          )
+
           # Inspect the structured response separately. Only record counts and
           # matches against the requested product. Never record raw reply text.
           import json
@@ -46,7 +54,7 @@ jobs:
                           return any(has_source(item) for item in obj)
                       if not isinstance(obj, str):
                           return False
-                      return bool(re.search(re.escape(wanted) + r'(?=$|[?#/\s\]\)\ >。])', obj))
+                      return has_link(answer_links(obj), wanted)
                   print('OTHER_FIELDS', lang, ref, 'canonical_link', has_source(data), flush=True)
               return result
           verify.request = inspect_response
@@ -57,14 +65,14 @@ jobs:
               ('MeisterSinger', 'PDS917G', '11.7', '10.7'),
               ('MeisterSinger', 'AR908BL', '12.3', '12.43'),
           ]
-          def contains_mm(answer, value):
-              return bool(re.search(r'(?<![\d.])' + re.escape(value) + r'0*\s*(?:mm|ミリ|millimet)', answer, re.I))
-          
+          dimensions = urls = 0
           count = 0
           passed = 0
+          endpoints = {}
           for idx, lang in enumerate(('ja', 'en')):
               host = DOMAINS[idx]
               endpoint = discover(request('https://' + host + UCP)[2])
+              endpoints[lang] = endpoint
               mcp_with_rate_retry(endpoint, 100 + idx, None, lang, 'tools/list')
               for brand, ref, expected, retired in models:
                   if count:
@@ -74,29 +82,48 @@ jobs:
                       question = f'{brand} {ref} のケース厚は何mmですか？ ケース径と区別し、参照した日本語の公式商品ページ（{host}）の完全なURLを末尾に記載してください。'
                   else:
                       question = f'What is the case thickness in mm of the {brand} {ref}? Please distinguish thickness from diameter and cite the full English product page URL on {host}.'
-                  wanted = 'https://' + host + '/products/' + ref.lower()
+                  product_url = 'https://' + host + '/products/' + ref.lower()
+                  wanted = product_url
                   answer = mcp_with_rate_retry(endpoint, count, question, lang, ref)
                   wanted = None
-                  normalized = re.sub(r'(?<=\d),(?=\d)', '.', answer.replace('*', ''))
-                  right = contains_mm(normalized, expected)
-                  old = contains_mm(normalized, retired)
-                  language = bool(re.search('[ぁ-んァ-ン]', answer)) == (lang == 'ja')
-                  paths = [urllib.parse.urlsplit(u) for u in re.findall(r'https://[^\s<>\]\)）】]+', answer)]
-                  linked = any(p.hostname == host and p.path.rstrip('/.。') == '/products/' + ref.lower() for p in paths)
-                  print('URL_COUNTS', lang, ref, 'total', len(paths), 'locale_match',
-                        sum(p.hostname == host for p in paths), 'any_locale_item',
-                        sum(p.path.rstrip('/.。') == '/products/' + ref.lower() for p in paths), flush=True)
-                  passed += int(right and not old and language and linked)
-                  print('CASE_CHECK', lang, ref, 'correct', right, 'retired', old, 'language', language,
-                        'product_url', linked, 'measurements', re.findall(r'\d+(?:\.\d+)?\s*(?:mm|ミリ|millimet)', normalized, re.I)[:6], flush=True)
+                  result = case_result(answer, expected, retired, lang, product_url)
+                  links = answer_links(answer)
+                  print('URL_COUNTS', lang, ref, 'total', len(links), 'locale_match',
+                        sum(p.hostname == host for p in links), 'any_locale_item',
+                        sum(p.path.rstrip('/') == '/products/' + ref.lower() for p in links), flush=True)
+                  dimensions += int(result['correct'] and not result['retired'])
+                  urls += int(result['product_url'])
+                  passed += int(case_passes(result))
+                  print('CASE_CHECK', lang, ref, 'correct', result['correct'], 'retired', result['retired'],
+                        'language', result['language'], 'product_url', result['product_url'],
+                        'measurements', result['measurements'], flush=True)
+          print('CASE_TOTALS', 'measurements', dimensions, 'urls', urls, 'of', count, flush=True)
           print('CASE_SUMMARY', passed, 'passed of', count, flush=True)
-          # Resolve the separate booking-path warning without sending a reservation.
+
+          time.sleep(42)
+          lang, ref, wanted = 'ja', 'PDS917G_natural', PDS917G_JA
+          product = mcp_with_rate_retry(endpoints['ja'], 300, PRODUCT_QUESTION_JA, 'ja', 'pds917g_natural')
+          product_check = case_result(product, '11.7', '10.7', 'ja', PDS917G_JA)
+          print('CASE_LINK_JA', 'PDS917G', product_check, flush=True)
+
+          # Keep the historical question and check the information page in its
+          # own right. Also ask for the direct form and the information page together.
           time.sleep(42)
           booking_question = next(x[2] for x in verify.QUESTIONS if x[0] == 'visit')
-          booking = mcp_with_rate_retry(endpoint, 301, booking_question, 'en', 'visit')
-          booking_paths = [urllib.parse.urlsplit(u) for u in re.findall(r'https://[^\s<>\]\)）】]+', booking)]
-          print('BOOKING_EN', 'info', any(p.hostname == DOMAINS[1] and p.path.rstrip('/.') == '/pages/visit-reservation' for p in booking_paths),
-                'direct', any(p.hostname == 'reserve.contevanou.com' for p in booking_paths), 'link_count', len(booking_paths), flush=True)
-          if passed != count:
-              raise SystemExit('Review the failed measurement, language or reference checks above.')
+          lang, ref, wanted = 'en', 'visit', VISIT_INFO_EN
+          booking = mcp_with_rate_retry(endpoints['en'], 301, booking_question, 'en', 'visit')
+          booking_check = booking_result(booking)
+          print('BOOKING_EN', 'info', booking_check['info'], 'direct', booking_check['direct'],
+                'language', booking_check['language'], flush=True)
+
+          time.sleep(42)
+          ref = 'visit_info_and_form'
+          visit = mcp_with_rate_retry(endpoints['en'], 302, VISIT_QUESTION_EN, 'en', 'visit_info_and_form')
+          visit_check = booking_result(visit)
+          print('BOOKING_EN_INFO_AND_FORM', visit_check, flush=True)
+
+          if (passed != count or not case_passes(product_check)
+                  or not (booking_check['language'] and booking_check['info'])
+                  or not all(visit_check.values())):
+              raise SystemExit('Review the failed measurement, language or official-link checks above.')
           PY
