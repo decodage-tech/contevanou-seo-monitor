@@ -641,6 +641,36 @@ def directions_ja(facts):
     return "## コントワーヌへのアクセス・Googleマップの経路案内\n\n"+"\n\n".join(cards)+"\n\n"
 
 
+def published_citations(body,host,facts):
+    """Reuse live, locale-matched sources. Never reinsert a retired model or form."""
+    info="https://en.contevanou.com/pages/visit-reservation"
+    form="https://reserve.contevanou.com/?lang=en"
+    if any(info in answer and form in answer and info in refs and form in refs
+           for _,answer,refs in facts):
+        pair="[Visit information]("+info+") · [English booking form]("+form+")"
+        body=body.replace("[Book a visit]("+info+")",pair,1)
+        # An exact standalone line, including the short guide's indent. Leave
+        # unrelated paragraphs and the current form FAQ itself unchanged.
+        body=re.sub(r"^( *)Request a visit at "+re.escape(info)+r"$",
+                    lambda m:m[1]+"Visit information: "+info+" · English booking form: "+form,
+                    body,flags=re.M)
+    ja=host==DOMAINS[0]
+    item="https://"+host+"/products/pds917g"
+    # The published model record, not another model in a comparison, must
+    # still attest the dimensions and include the same-language product URL.
+    pattern=(r"ケース厚は11\.7mm、ケース径は40mm" if ja else
+             r"case is 11\.7 mm thick and 40 mm in diameter")
+    match=any(re.search(r"\bPDS917G(?![a-zA-Z0-9_-])",title,re.I)
+              and item in refs and item in answer and re.search(pattern,answer)
+              and bool(JA.search(title))==ja for title,answer,refs in facts)
+    if match:
+        brand="MeisterSinger（マイスタージンガー）" if ja else "MeisterSinger"
+        label="- ["+brand+"](https://"+host+"/collections/meistersinger)"
+        sizes="（ケース厚11.7mm、ケース径40mm）" if ja else " (11.7 mm thick, 40 mm in diameter)"
+        body=body.replace(label+"\n",label+" · [Pangaea PDS917G]("+item+")"+sizes+"\n",1)
+    return body
+
+
 def build(rows,discovery):
     facts=prepare(rows)
     check(discovery[DOMAINS[0]]==discovery[DOMAINS[1]],"UCP endpoint or version differs by language")
@@ -698,6 +728,7 @@ def build(rows,discovery):
             index+="\n\n"+("## 時計修理とご購入後のご相談" if ja else "## Watch service and order support")
             index+="\n\n"+"\n\n".join(selected)
         for path,body in zip(PATHS,(guide,index,full)):
+            body=published_citations(body,h,facts)
             check(not obsolete_identity(body),"obsolete CONTÉVANOU founding-year statement in generated output")
             data=(body.strip()+"\n").encode()
             check(1000<len(data)<1_900_000 and "CONTÉVANOU" in utf8(data) and MAP in body,"bad output")

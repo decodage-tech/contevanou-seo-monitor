@@ -31,6 +31,40 @@ class Memory:
         return self.values.get(key) if optional else self.values[key]
 
 class Checks(TestCase):
+    def test_confirmed_product_and_both_visit_destinations_follow_active_facts(self):
+        from build import published_citations
+        info="https://en.contevanou.com/pages/visit-reservation"
+        form="https://reserve.contevanou.com/?lang=en"
+        rows=[row(i) for i in range(600)]
+        rows[0].update(title="Official English booking form?",answer="Visit information: "+info+"\n\nForm: "+form,
+                       refs=json.dumps([form,info]))
+        rows[2].update(title="How do I book a visit to CONTÉVANOU in Tokyo?",
+                       answer="Your request needs confirmation.\nRequest a visit at "+info,refs=json.dumps([info]))
+        for i,h in enumerate(DOMAINS):
+            product="https://"+h+"/products/pds917g"
+            title="MEISTERSINGER PDS917Gのケース厚は？" if not i else "Case of MEISTERSINGER PDS917G?"
+            detail="ケース厚は11.7mm、ケース径は40mmです。" if not i else "The case is 11.7 mm thick and 40 mm in diameter."
+            rows[3+i].update(title=title,answer=detail+" "+product,refs=json.dumps([product]))
+        origin={h:["https://"+SHOP+"/api/ucp/mcp","2026-08-25"] for h in DOMAINS}
+        _,files,links=build(rows,origin)
+        self.assertIn(form,links)
+        self.assertIn(info,links)
+        for route,data in files.items():
+            host=route.split("/")[0]
+            body=data.decode()
+            self.assertIn("[Visit information]("+info+") · [English booking form]("+form+")",body)
+            self.assertIn("[Pangaea PDS917G](https://"+host+"/products/pds917g)",body)
+            self.assertEqual(published_citations(body,host,prepare(rows)),body)
+            if route.endswith("/llms-full.txt"):
+                self.assertIn("Visit information: "+info+" · English booking form: "+form,body)
+        rows[0]=row(0)
+        rows[3]["answer"]=rows[3]["answer"].replace("11.7","12.1")
+        rows[4]=row(4)
+        _,files,_=build(rows,origin)
+        for body in files.values():
+            self.assertNotIn(b"[Pangaea PDS917G]",body)
+            self.assertNotIn(b"[English booking form]",body)
+
     def test_only_public_and_unique(self):
         rows=[row(i) for i in range(600)]
         rows.extend([row(1),dict(row(601),published="false",answer="private note"),
