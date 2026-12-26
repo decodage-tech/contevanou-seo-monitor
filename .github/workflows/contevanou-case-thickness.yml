@@ -20,7 +20,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Run offline link regression tests
-        run: PYTHONPATH=ai_sync python3 -m unittest discover -s ask_audit -p test_ask_links.py -v
+        run: PYTHONPATH=ai_sync python3 -m unittest discover -s ask_audit -p 'test*.py' -v
       - name: Check four references in Japanese and English and the English reservation links
         env:
           PYTHONPATH: ask_audit:ai_sync
@@ -30,6 +30,7 @@ jobs:
           import time
           import verify
           from verify import DOMAINS, UCP, discover, request, mcp_with_rate_retry
+          from official_sources import booking_reply, product_reply
           from ask_links import (
               PDS917G_JA, PRODUCT_QUESTION_JA, VISIT_QUESTION_EN, VISIT_INFO_EN,
               answer_links, has_link, case_result, case_passes, booking_result,
@@ -42,7 +43,7 @@ jobs:
           wanted = None
           def inspect_response(*args, **kwargs):
               result = original_request(*args, **kwargs)
-              if wanted and result[0] == 200:
+              if wanted and len(args) > 1 and args[1] and result[0] == 200:
                   text = result[2].decode('utf-8-sig')
                   payload = next((line[5:].strip() for line in text.splitlines()
                                   if line.startswith('data:') and line[5:].strip().startswith('{')), text)
@@ -65,7 +66,7 @@ jobs:
               ('MeisterSinger', 'PDS917G', '11.7', '10.7'),
               ('MeisterSinger', 'AR908BL', '12.3', '12.43'),
           ]
-          dimensions = urls = 0
+          dimensions = urls = referenced = 0
           count = 0
           passed = 0
           endpoints = {}
@@ -94,17 +95,25 @@ jobs:
                   dimensions += int(result['correct'] and not result['retired'])
                   urls += int(result['product_url'])
                   passed += int(case_passes(result))
+                  served = product_reply(answer, ref, lang)
+                  resolved = has_link(answer_links(served), product_url)
+                  referenced += int(resolved)
+                  print('CLIENT_LINK', lang, ref, 'present', resolved, 'added', served != answer, flush=True)
                   print('CASE_CHECK', lang, ref, 'correct', result['correct'], 'retired', result['retired'],
                         'language', result['language'], 'product_url', result['product_url'],
                         'measurements', result['measurements'], flush=True)
           print('CASE_TOTALS', 'measurements', dimensions, 'urls', urls, 'of', count, flush=True)
           print('CASE_SUMMARY', passed, 'passed of', count, flush=True)
+          print('CLIENT_TOTALS', 'urls', referenced, 'of', count, flush=True)
 
           time.sleep(42)
           lang, ref, wanted = 'ja', 'PDS917G_natural', PDS917G_JA
           product = mcp_with_rate_retry(endpoints['ja'], 300, PRODUCT_QUESTION_JA, 'ja', 'pds917g_natural')
           product_check = case_result(product, '11.7', '10.7', 'ja', PDS917G_JA)
           print('CASE_LINK_JA', 'PDS917G', product_check, flush=True)
+          wanted = None
+          served_ja = product_reply(product, 'PDS917G', 'ja')
+          print('CLIENT_LINK_JA', has_link(answer_links(served_ja), PDS917G_JA), flush=True)
 
           # Keep the historical question and check the information page in its
           # own right. Also ask for the direct form and the information page together.
@@ -121,6 +130,12 @@ jobs:
           visit = mcp_with_rate_retry(endpoints['en'], 302, VISIT_QUESTION_EN, 'en', 'visit_info_and_form')
           visit_check = booking_result(visit)
           print('BOOKING_EN_INFO_AND_FORM', visit_check, flush=True)
+          wanted = None
+          for prompt, original in [('visit', booking), ('visit_info_and_form', visit)]:
+              served = booking_reply(original)
+              print('CLIENT_BOOKING', prompt, booking_result(served), 'added', served != original, flush=True)
+          # Keep the raw service as the release signal. Official guide citations
+          # are reported separately and cannot turn a missing raw URL into a pass.
 
           if (passed != count or not case_passes(product_check)
                   or not (booking_check['language'] and booking_check['info'])
