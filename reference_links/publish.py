@@ -27,6 +27,12 @@ def run():
         check(code == 200 and sha(body) == digest, "live source differs from release")
         text = utf8(body)
         result = render(host, text)
+        if name.endswith("/llms-full.txt"):
+            selected = json.loads(Path(__file__).with_name("selected.json").read_text())
+            check(len(selected) == 2, "expected two published articles")
+            for before, after in selected:
+                check(result.count(before) == 1 and after not in result, "published article changed")
+                result = result.replace(before, after, 1)
         check(text.count("### ") == result.count("### ") and render(host, result) == result, "FAQ structure")
         files[name] = result.encode()
         check(sha(files[name]) == scope["after"][name], "unexpected output")

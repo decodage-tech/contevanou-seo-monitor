@@ -1,18 +1,18 @@
 {
   "before": {
-    "www.contevanou.com/agents.md": "66c12e538f3500e0df67c24ebbfbaac76587d412bcc27a7bd338f85c42c54bd5",
-    "www.contevanou.com/llms.txt": "e6080f0b96d6421fbb9c9a7a911dec8b3d3106ab40e63c40ea6f5a93882aff3d",
-    "www.contevanou.com/llms-full.txt": "cee7109f808e52ba0c0951153bc8156b7dd726f430fdb78dfc7bd62a33e02516",
-    "en.contevanou.com/agents.md": "2263f33aa70867410f80f2045ae8283a4365192cf2929f1e5134669d1044bef6",
-    "en.contevanou.com/llms.txt": "584ca27f5ff30eb5a72e2cf69cd81f7f84bfa61a1778fec988c6ae7ef71bc5e6",
-    "en.contevanou.com/llms-full.txt": "2962f6b12bbad6514b60e2b0bce5a8bef2db6c91e0bfffaf955fd643436c455c"
-  },
-  "after": {
     "www.contevanou.com/agents.md": "9284dc35d7d4f9dd4e564d77abe82879b42fe97d023192d9953a3851b549483a",
     "www.contevanou.com/llms.txt": "6ad7b546c1c0bd37e8ccc32920503f52c52a2c112656202acadceb96e66fc0f7",
     "www.contevanou.com/llms-full.txt": "b64375141c6b26a66379e4fc47eb3e98842f60d5b8a2a339c1ed261810a4be1b",
     "en.contevanou.com/agents.md": "244aada6a0d328ff75592103fab3c0ff71d259949a75e52bd1a7a4a455992883",
     "en.contevanou.com/llms.txt": "1fbbb8cb7ede1b1cc69f59ea3be4a1a6515737a15c6739234a0e7de4ab8834cb",
     "en.contevanou.com/llms-full.txt": "e86e4ef09be2c44067b1d7c9cb4c8861cc303840bc5b8991da1edc41feaf07e2"
+  },
+  "after": {
+    "www.contevanou.com/agents.md": "9284dc35d7d4f9dd4e564d77abe82879b42fe97d023192d9953a3851b549483a",
+    "www.contevanou.com/llms.txt": "6ad7b546c1c0bd37e8ccc32920503f52c52a2c112656202acadceb96e66fc0f7",
+    "www.contevanou.com/llms-full.txt": "a90b741d2cd3043cd66415c189eef6ce40fd48db1085b8dc28a8645cc8cd214d",
+    "en.contevanou.com/agents.md": "244aada6a0d328ff75592103fab3c0ff71d259949a75e52bd1a7a4a455992883",
+    "en.contevanou.com/llms.txt": "1fbbb8cb7ede1b1cc69f59ea3be4a1a6515737a15c6739234a0e7de4ab8834cb",
+    "en.contevanou.com/llms-full.txt": "581f44677967dbf7db4771248235a55c884210da8cbdc1e229187540eeb095a3"
   }
 }
