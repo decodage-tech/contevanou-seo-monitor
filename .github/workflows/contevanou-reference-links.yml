@@ -1,0 +1,26 @@
+name: CONTÉVANOU verified reference links
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/contevanou-reference-links.yml', 'reference_links/**']
+permissions:
+  contents: read
+concurrency:
+  group: contevanou-ai-kb-release
+  cancel-in-progress: false
+jobs:
+  links:
+    if: github.repository == 'decodage-tech/contevanou-seo-monitor' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 17
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Test citation rendering
+        run: python3 reference_links/test_render.py
+      - name: Check the exact existing and proposed public files and promote with rollback
+        env:
+          CF_AI: ${{ secrets.CONTEVANOU_AI_CF_TOKEN }}
+          PYTHONPATH: ai_sync
+        run: python3 reference_links/publish.py
