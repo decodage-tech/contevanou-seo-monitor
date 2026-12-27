@@ -31,6 +31,22 @@ class Memory:
         return self.values.get(key) if optional else self.values[key]
 
 class Checks(TestCase):
+    def test_real_booking_targets(self):
+        from verify import booking_urls, check_booking_urls
+        for lang,host in (("ja","www"),("en","en")):
+            other = "en" if lang=="ja" else "ja"
+            info = "https://" + host + ".contevanou.com/pages/visit-reservation"
+            form = "https://reserve.contevanou.com/?lang=" + lang
+            self.assertEqual(booking_urls("[予約]("+info+") " + form + "。",lang),(True,True))
+            self.assertFalse(check_booking_urls(info,other,"visit"))
+            self.assertFalse(check_booking_urls(form,lang,"visit"))
+            self.assertFalse(check_booking_urls(info,lang,"direct"))
+            self.assertFalse(check_booking_urls(form,other,"direct"))
+            self.assertFalse(check_booking_urls(form+"x",lang,"direct"))
+            self.assertFalse(check_booking_urls("https://example.org/pages/visit-reservation",lang,"visit"))
+            self.assertTrue(check_booking_urls(info,lang,"appointment"))
+            self.assertTrue(check_booking_urls(form,lang,"direct"))
+
     def test_inbound_prices_and_qualified_delivery(self):
         from build import LEGACY_SHIPPING, SHIPPING_TITLES
         rows=[row(i) for i in range(600)]

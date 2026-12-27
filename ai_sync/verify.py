@@ -69,6 +69,34 @@ QUESTIONS = [
      [r"予約|appoint|book|reserv", r"/pages/visit-reservation"]),
 ]
 
+
+# Ask may return a link in the text, or separately as a related link. Report
+# them separately. Do not put answer text, customer data or full URLs in CI.
+BOOKING_TOPICS = [
+    QUESTIONS[-1],
+    ("appointment", "コントワーヌの来店予約はどこから申し込めますか？",
+     "How do I book a visit to CONTÉVANOU in Tokyo?", [r"予約|appoint|book|reserv"]),
+    ("direct", "コントワーヌの日本語の来店予約フォームに直接進むURLは？",
+     "What is the direct English boutique visit booking form link for CONTÉVANOU Tokyo?", [r"予約|appoint|book|reserv"]),
+]
+
+def booking_urls(text, lang):
+    host = "www" if lang == "ja" else "en"
+    info = "https://" + host + ".contevanou.com/pages/visit-reservation"
+    form = "https://reserve.contevanou.com/?lang=" + lang
+    # Match whole links, including when surrounded by Markdown or punctuation.
+    tokens = {url.rstrip(".,;:!?") for url in
+              re.findall(r'https://[^\s<>"()\[\]、。「」『』（）]+', text)}
+    return info in tokens or info + "/" in tokens, form in tokens
+
+def check_booking_urls(text, lang, topic):
+    page, form = booking_urls(text, lang)
+    if topic == "visit":
+        return page
+    if topic == "direct":
+        return form
+    return page or form
+
 class NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, *args):
         return None
@@ -132,12 +160,19 @@ def mcp(endpoint, number, question, lang):
     print("MCP",lang,number,"errors",0,"messages",len(content.get("messages") or []))
     if not answer:
         raise ValueError("empty answer")
+    if any(question in (ja,en) for _,ja,en,_ in BOOKING_TOPICS):
+        links=" ".join(link["url"] for link in (content.get("links") or [])
+                       if isinstance(link,dict) and isinstance(link.get("url"),str))
+        print("BOOKING_URLS",lang,number,"plain_page_form",booking_urls(answer,lang),
+              "related_page_form",booking_urls(links,lang),flush=True)
     return unicodedata.normalize("NFKC",answer)
 
 def review_answer(s,lang,patterns,topic=None):
     missing=[n for n,p in enumerate(patterns,1) if not re.search(p,s,re.I)]
     if (lang=="ja") != bool(re.search("[ぁ-んァ-ン]",s)):
         missing.append("language")
+    if topic in ("visit","appointment","direct") and not check_booking_urls(s,lang,topic):
+        missing.append("localized URL")
     if topic=="shipping":
         # Only the qualified, request-based statement is compatible with
         # restricted destinations. Keep checking the rest for contradictions.
@@ -260,7 +295,7 @@ def ask(endpoint,lang,topics=QUESTIONS,raise_on_throttle=False):
     return got==passed==len(topics)
 
 def verify(expected=None, questions=False, strict=False, booking=False):
-    topics=QUESTIONS[-1:] if booking else QUESTIONS
+    topics=BOOKING_TOPICS if booking else QUESTIONS
     ok=True
     endpoints={}
     versions=set()
