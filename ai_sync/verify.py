@@ -139,12 +139,19 @@ def review_answer(s,lang,patterns,topic=None):
     if (lang=="ja") != bool(re.search("[ぁ-んァ-ン]",s)):
         missing.append("language")
     if topic=="shipping":
+        # Only the qualified, request-based statement is compatible with
+        # restricted destinations. Keep checking the rest for contradictions.
+        policy = s
+        if re.search(r"(?i)online checkout|オンライン決済", s) and re.search(r"(?i)CITES|ワシントン条約", s):
+            policy = re.sub(r"(?i)worldwide shipping is available on request for eligible items\.", "", policy)
+            policy = policy.replace("対象商品は全世界への配送を個別に承ります。", "")
+            policy = policy.replace("CITESなどで規制される素材のストラップは装着品・付属品も含め海外配送できません。", "")
         if re.search(r"日本国内(?:のみ|に限|に限定)|海外(?:への)?(?:配送|発送)(?:は|も)?(?:不可|できません|していません)|"
                      r"全世界|すべての(?:国|商品)|worldwide|all (?:countries|destinations|items)|"
                      r"\bJapan only\b|limited to Japan|only (?:within|to addresses in|to|in) Japan\b|"
                      r"(?:do not|don't|cannot|can't) (?:ship|deliver|dispatch) (?:eligible|internationally|overseas|abroad)|"
                      r"no international (?:shipping|delivery)|"
-                     r"international (?:shipping|delivery) is (?:unavailable|not (?:available|offered))",s,re.I):
+                     r"international (?:shipping|delivery) is (?:unavailable|not (?:available|offered))",policy,re.I):
             missing.append("conflicting shipping")
     elif topic=="returns":
         if re.search(r"(?<!\d)[27]日以内|\b(?:2|two|7|seven) (?:calendar )?days\b",s,re.I):

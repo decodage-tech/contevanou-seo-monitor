@@ -31,6 +31,28 @@ class Memory:
         return self.values.get(key) if optional else self.values[key]
 
 class Checks(TestCase):
+    def test_inbound_prices_and_qualified_delivery(self):
+        from build import LEGACY_SHIPPING, SHIPPING_TITLES
+        rows=[row(i) for i in range(600)]
+        rows[0].update(title=SHIPPING_TITLES[2],answer=LEGACY_SHIPPING[1][0])
+        data=build(rows,{h:["https://"+SHOP+"/api/ucp/mcp","2026-08-25"] for h in DOMAINS})[1]
+        for name,body in data.items():
+            self.assertNotIn(b"the local equivalent",body)
+            if name.startswith("en."):
+                self.assertIn(b"JPY and include Japanese consumption tax",body)
+                self.assertIn(b"Worldwide shipping is available on request for eligible items.",body)
+        checks=next(q[3] for q in QUESTIONS if q[0]=="shipping")
+        limited=("Worldwide shipping is available on request for eligible items. "
+                 "Online checkout covers seven destinations. UPS and CITES restrictions apply to international orders.")
+        self.assertFalse(review_answer(limited,"en",checks,"shipping"))
+        self.assertTrue(review_answer(limited+" We ship worldwide.","en",checks,"shipping"))
+        self.assertTrue(review_answer(limited+" Japan only.","en",checks,"shipping"))
+        self.assertTrue(review_answer(limited.replace("on request ",""),"en",checks,"shipping"))
+        jp = LEGACY_SHIPPING[0][1]
+        self.assertFalse(review_answer(jp,"ja",checks,"shipping"))
+        self.assertTrue(review_answer(jp+" 海外配送できません。","ja",checks,"shipping"))
+        self.assertTrue(review_answer(jp+" すべての国に発送します。","ja",checks,"shipping"))
+
     def test_retired_questions_never_contribute_answers_or_links(self):
         rows = [row(i) for i in range(600)]
         origin = {h: ["https://" + SHOP + "/api/ucp/mcp", "2026-08-25"] for h in DOMAINS}

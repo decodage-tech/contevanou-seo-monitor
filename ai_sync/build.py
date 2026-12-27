@@ -178,6 +178,24 @@ OLD_DISPATCH = "Online orders are delivered only to addresses in Japan, with fre
 CURRENT_DISPATCH = ("Delivery within Japan is free. UPS delivery is available for eligible items "
                     "to selected international destinations. See the shipping guide for restrictions.")
 
+# A previously collected, approved snapshot can still carry the old six-market
+# text. Match only the exact old paragraphs and leave new Shopify text alone.
+LEGACY_SHIPPING = [
+    [
+        "対象の腕時計、NANISの対象ジュエリー、対象の時計ストラップは、米国・カナダ・オーストラリア・ニュージーランド・香港・シンガポールへUPSで速やかに発送します。お届け日は配送先と通関状況により異なります。CITESなどで規制される素材のストラップは装着品・付属品も含め対象外です。海外価格は日本の消費税を除いた価格が基準です。送料は割引後の税抜商品小計が日本円換算で10万円未満なら35,000円、10万円以上なら18,900円相当です。DAP条件で、輸入時の関税・税金等は原則として受取人のご負担です。",
+        "対象商品は全世界への配送を個別に承ります。オンライン決済は米国・カナダ・オーストラリア・ニュージーランド・香港・シンガポール・アラブ首長国連邦の7市場に対応しています。その他の国・地域は、ご注文前に品番と配送先をお知らせください。配送可否と送料を確認します。対象は腕時計、NANISの一部ジュエリー、対象の時計ストラップです。CITESなどで規制される素材のストラップは装着品・付属品も含め海外配送できません。東京店では日本の消費税込みの日本円価格を表示し、輸出対象のご注文には日本の消費税を含まない輸出価格を適用します。商品代金と送料は日本円（JPY）で決済します。7市場へのUPS送料は割引後の商品小計（税・送料を除く）が10万円未満なら35,000円、10万円以上なら18,900円です。納期は配送先と通関状況により異なります。DAP条件で、輸入時の関税・税金等は原則として受取人のご負担です。"
+    ],
+    [
+        "We dispatch eligible watches, selected NANIS jewelry and eligible watch straps promptly by UPS to the United States, Canada, Australia, New Zealand, Hong Kong and Singapore. Delivery times vary by destination and customs clearance. Straps made from materials subject to CITES or other trade restrictions are excluded, including fitted and spare straps. International prices exclude Japanese consumption tax. Shipping is the local equivalent of ¥35,000 below a discounted merchandise subtotal of ¥100,000, or ¥18,900 from ¥100,000, before tax and shipping. Under DAP, the recipient generally pays import duties and taxes on arrival.",
+        "Worldwide shipping is available on request for eligible items. Online checkout is available for the United States, Canada, Australia, New Zealand, Hong Kong, Singapore and the United Arab Emirates. For other destinations, please contact our Tokyo boutique with the reference and destination so we can confirm availability and shipping costs before you order. Eligible items include watches, selected NANIS jewelry and watch straps. Straps restricted under CITES or other trade rules cannot be shipped internationally, including fitted and spare straps. Tokyo boutique prices include Japanese consumption tax. Eligible export orders use a separate price excluding Japanese consumption tax. Merchandise and shipping are charged in JPY. For the seven online destinations, UPS shipping is ¥35,000 below a discounted merchandise subtotal of ¥100,000 and ¥18,900 from ¥100,000, before tax and shipping. Transit times depend on the destination and customs clearance. Under DAP, the recipient generally pays import duties and taxes."
+    ]
+]
+SHIPPING_TITLES = [
+    "海外配送は可能ですか？ / Do you ship internationally?",
+    "訪日旅行中に時計を購入して海外の自宅へオンライン注文で配送できますか？",
+    "Can I order a watch during my Tokyo trip and have the online order shipped to my home overseas?"
+]
+
 def prepare(rows):
     facts={}
     for row in rows:
@@ -193,6 +211,10 @@ def prepare(rows):
         answer=scrub(row["answer"])
         answer=re.split(FOOTERS,answer,maxsplit=1)[0].strip()
         answer=normalize_store_identity(answer)
+        if title in SHIPPING_TITLES:
+            for old, current in LEGACY_SHIPPING:
+                if old in answer:
+                    answer = scrub(answer.replace(old, current))
         check(not obsolete_identity(answer) and not obsolete_identity(title),"obsolete CONTÉVANOU identity")
         if title in RETURN_TITLES:
             check(not re.search(r"(?<!\d)[27]日以内|\b(?:two|seven|2|7) (?:calendar )?days\b",answer,re.I),
@@ -366,8 +388,8 @@ VISITOR_INTENTS=[
     [
         "Can I order a watch for delivery outside Japan?",
         "海外への時計の配送は可能ですか？",
-        "UPS delivery is available for eligible items to selected destinations. Check the shipping guide for destination and material restrictions before ordering.",
-        "対象商品は一部の国・地域へUPSで配送できます。ご注文前に配送案内で対象地域と素材の制限をご確認ください。",
+        "Worldwide shipping is available on request for eligible items. Online checkout covers seven destinations. Please confirm shipping to other destinations with the boutique. UPS and CITES restrictions apply.",
+        "対象商品は全世界への配送を個別に承ります。オンライン決済は7市場に対応しています。その他の仕向地はご注文前にご相談ください。UPSの配送条件やCITESなどによる素材制限があります。",
         [
             "pages/shipping",
             "pages/inquiry"
@@ -706,6 +728,15 @@ def build(rows,discovery):
         a,b=(IDENTITY,ENGLISH) if ja else (ENGLISH,IDENTITY)
         summary=("東京・初台・代々木の時計宝飾正規代理店。独立系時計・日本製機械式時計の販売、試着相談、腕時計修理・電池交換。" if ja else "Authorized watch and jewelry boutique in Yoyogi, Tokyo, near Hatsudai and Shinjuku. Independent watches, Japanese mechanical watches, in-store fittings, watch repair and battery replacement.")
         header="# CONTÉVANOU | 時計宝飾正規代理店 コントワーヌ\n\n> "+summary+"\n\n"+a+"\n\n"+b+"\n\n[Google Maps]("+MAP+")"
+        if not ja:
+            header += ("\n\nVisit our Tokyo boutique to compare independent and Japanese watches. "
+                       "Ask us to confirm a particular reference before booking a fitting. "
+                       "Tokyo prices are in JPY and include Japanese consumption tax. "
+                       "Tax-free shopping is available for eligible visitors at the boutique. "
+                       "Eligible export orders use a separate JPY price excluding Japanese consumption tax. "
+                       "Worldwide shipping is available on request for eligible items. "
+                       "Online checkout covers seven destinations. For other destinations, contact the boutique first. "
+                       "CITES restrictions apply. [Shipping terms]("+base+"/pages/shipping)")
         directory="## 公式情報 · Official sources\n\n"+"\n".join(
             "- ["+name+"]("+base+"/"+path+")" for name,path in zip(LABELS,DIRECTORY,strict=True))
         for path in DIRECTORY:
