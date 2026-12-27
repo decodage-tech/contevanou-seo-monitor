@@ -190,6 +190,20 @@ LEGACY_SHIPPING = [
         "Worldwide shipping is available on request for eligible items. Online checkout is available for the United States, Canada, Australia, New Zealand, Hong Kong, Singapore and the United Arab Emirates. For other destinations, please contact our Tokyo boutique with the reference and destination so we can confirm availability and shipping costs before you order. Eligible items include watches, selected NANIS jewelry and watch straps. Straps restricted under CITES or other trade rules cannot be shipped internationally, including fitted and spare straps. Tokyo boutique prices include Japanese consumption tax. Eligible export orders use a separate price excluding Japanese consumption tax. Merchandise and shipping are charged in JPY. For the seven online destinations, UPS shipping is ¥35,000 below a discounted merchandise subtotal of ¥100,000 and ¥18,900 from ¥100,000, before tax and shipping. Transit times depend on the destination and customs clearance. Under DAP, the recipient generally pays import duties and taxes."
     ]
 ]
+# Prior snapshots may still contain the former export discount. Limit
+# normalization to those exact statements in the same four delivery FAQs.
+OLD_MARKET_TERMS = [
+    ("東京店では日本の消費税込みの日本円価格を表示し、輸出対象のご注文には日本の消費税を含まない輸出価格を適用します。",
+     "海外発送の商品代金は東京店の税込価格と同額です。決済時に日本の消費税を追加でいただくことはありません。"),
+    ("納期は配送先と通関状況により異なります。",
+     "7市場へのUPS配送は発送後通常1〜2営業日です。通関や配送地域により日数が延びる場合があります。"),
+    ("Eligible export orders use a separate price excluding Japanese consumption tax.",
+     "International orders use the same JPY price. No Japanese consumption tax is added at checkout."),
+    ("Transit times depend on the destination and customs clearance.",
+     "UPS transit to the seven online destinations usually takes 1–2 business days after dispatch. Customs clearance or delivery to remote areas may take longer."),
+    ("Eligible export prices exclude it.",
+     "International orders use the same JPY price. No Japanese consumption tax is added at checkout. UPS transit to the seven online destinations usually takes 1–2 business days after dispatch. Customs clearance or delivery to remote areas may take longer."),
+]
 SHIPPING_TITLES = [
     "海外配送は可能ですか？ / Do you ship internationally?",
     "訪日旅行中に時計を購入して海外の自宅へオンライン注文で配送できますか？",
@@ -215,6 +229,9 @@ def prepare(rows):
             for old, current in LEGACY_SHIPPING:
                 if old in answer:
                     answer = scrub(answer.replace(old, current))
+        if title in SHIPPING_TITLES or title == DISPATCH_QUESTION:
+            for old, current in OLD_MARKET_TERMS:
+                answer = answer.replace(old, current)
         check(not obsolete_identity(answer) and not obsolete_identity(title),"obsolete CONTÉVANOU identity")
         if title in RETURN_TITLES:
             check(not re.search(r"(?<!\d)[27]日以内|\b(?:two|seven|2|7) (?:calendar )?days\b",answer,re.I),
@@ -733,9 +750,10 @@ def build(rows,discovery):
                        "Ask us to confirm a particular reference before booking a fitting. "
                        "Tokyo prices are in JPY and include Japanese consumption tax. "
                        "Tax-free shopping is available for eligible visitors at the boutique. "
-                       "Eligible export orders use a separate JPY price excluding Japanese consumption tax. "
+                       "International orders use the same JPY price. No Japanese consumption tax is added at checkout. "
                        "Worldwide shipping is available on request for eligible items. "
                        "Online checkout covers seven destinations. For other destinations, contact the boutique first. "
+                       "UPS transit to the seven online destinations usually takes 1–2 business days after dispatch. Customs clearance or delivery to remote areas may take longer. "
                        "CITES restrictions apply. [Shipping terms]("+base+"/pages/shipping)")
         directory="## 公式情報 · Official sources\n\n"+"\n".join(
             "- ["+name+"]("+base+"/"+path+")" for name,path in zip(LABELS,DIRECTORY,strict=True))
