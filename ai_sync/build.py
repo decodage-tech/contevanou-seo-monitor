@@ -24,8 +24,10 @@ BAD=re.compile(r"(?i)[<>{}\x00-\x08\x0b-\x1f\u200b-\u200f\u202a-\u202e\u2066-\u2
     r"internal only|do not publish|private note|[A-Z][a-z]+ [A-Z][a-z]+, (?:your|thank)|"
     r"javascript:|http:|www\.(?!contevanou\.com|google\.com|nta\.go\.jp|customs\.go\.jp|czapek\.com)")
 URL=re.compile(r"https://[a-zA-Z0-9%._~:/?&=+-]+")
+TUTIMA_6156_08_PATH="/products/m2-seven-seas-s-6156-08"
 RETIRED={"/pages/strap-collection":"/pages/inquiry",
-         "/pages/watch-shopping-tokyo-try-on":"/pages/watch-collection"}
+         "/pages/watch-shopping-tokyo-try-on":"/pages/watch-collection",
+         TUTIMA_6156_08_PATH:"/pages/inquiry"}
 GOV={"https://www.nta.go.jp/taxes/shiraberu/taxanswer/shohi/6559.htm",
      "https://www.customs.go.jp/kaigairyoko/taxrefund/C-details.html"}
 SPECIAL={"https://www.google.com/maps?cid=809425507175620256",MAP}
@@ -227,6 +229,11 @@ def prepare(rows):
         answer=scrub(row["answer"])
         answer=re.split(FOOTERS,answer,maxsplit=1)[0].strip()
         answer=normalize_store_identity(answer)
+        if any(urlsplit(u).path==TUTIMA_6156_08_PATH for u in refs):
+            answer=answer.replace("価格・在庫・最新仕様は公式商品ページでご確認ください。",
+                                  "価格・在庫・最新仕様は店舗へお問い合わせください。")
+            answer=answer.replace("Check the current product page for pricing, stock and updated specifications.",
+                                  "Contact the boutique to confirm pricing, stock and current specifications.")
         if title in SHIPPING_TITLES:
             for old, current in LEGACY_SHIPPING:
                 if old in answer:

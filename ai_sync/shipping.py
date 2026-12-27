@@ -49,7 +49,8 @@ MARKETS = (
     r"ニュージーランド|\bNew Zealand\b", r"香港|\bHong Kong\b", r"シンガポール|\bSingapore\b",
     r"アラブ首長国連邦|\bUnited Arab Emirates\b|\bU\.?A\.?E\b",
 )
-CHECKOUT = r"オンライン(?:での)?(?:決済|購入|注文)|\bonline (?:checkout|orders?|purchases?)\b"
+CHECKOUT = (r"オンライン(?:ストア)?(?:で(?:の)?|の)?(?:決済|購入|注文)|オンラインで海外(?:配送|発送)|"
+            r"\bonline (?:checkout|orders?|purchases?)\b")
 QUALIFIED_WORLDWIDE = re.compile(
     r"\b(?:worldwide shipping is available|we ship worldwide) (?:on request|by arrangement|on a case-by-case basis) "
     r"for eligible (?:items|products)\b|対象商品(?:は|の)全世界への(?:配送|発送)(?:を|は)個別に(?:承り|確認し)ます", re.I)

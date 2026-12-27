@@ -337,6 +337,36 @@ class Checks(TestCase):
                         text.replace("UPS", ""), text.replace("DAP", ""), "<script>" + text + "</script>"):
                 self.assertTrue(core_source_matches(bad.encode(), patterns))
 
+    def test_product_references_missing_from_sitemaps_are_checked(self):
+        from sources import validate_links
+        urls={"https://www.contevanou.com/products/example-"+str(n) for n in range(76)}
+        with patch("sources.catalog",return_value=set()),patch("sources.direct",return_value=True) as direct:
+            validate_links(urls)
+            self.assertEqual([call.args[0] for call in direct.call_args_list],sorted(urls))
+        with patch("sources.catalog",return_value=set()),patch("sources.direct",side_effect=[False]+[True]*75):
+            with self.assertRaisesRegex(ValueError,"broken official reference"):
+                validate_links(urls)
+
+    def test_unpublished_tutima_listing_uses_the_inquiry_link_in_both_languages(self):
+        from build import TUTIMA_6156_08_PATH
+        rows=[row(i) for i in range(600)]
+        for i,host,title,note in (
+            (0, DOMAINS[0], "Tutimaの仕様を確認できますか？", "価格・在庫・最新仕様は公式商品ページでご確認ください。"),
+            (1, DOMAINS[1], "What are the specifications of the Tutima watch?", "Check the current product page for pricing, stock and updated specifications."),
+        ):
+            product="https://"+host+TUTIMA_6156_08_PATH
+            rows[i].update(title=title,answer="40 mm. "+note+"\n"+product,refs=json.dumps([product]))
+        facts={q:(answer,refs) for q,answer,refs in prepare(rows)}
+        for i,host in enumerate(DOMAINS):
+            answer,refs=facts[rows[i]["title"]]
+            inquiry="https://"+host+"/pages/inquiry"
+            self.assertIn("40 mm.",answer)
+            self.assertIn(inquiry,answer)
+            self.assertEqual(refs,[inquiry])
+            self.assertNotIn(TUTIMA_6156_08_PATH,answer)
+            self.assertNotIn("current product page",answer)
+            self.assertNotIn("公式商品ページ",answer)
+
     def test_shipping_ask_rejects_blanket_coverage_or_denial(self):
         patterns = next(p for name, _, _, p in QUESTIONS if name == "shipping")
         for lang, text, conflicts in [

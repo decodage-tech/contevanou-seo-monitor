@@ -45,6 +45,11 @@ class ShippingTests(TestCase):
             with self.subTest(lang=lang):
                 self.assertEqual(self.review(SHIPPING_TERMS[lang].replace(SHIPPING_PRICE[lang],price),lang),[])
 
+    def test_japanese_live_answer_can_describe_online_delivery_without_saying_checkout(self):
+        answer=SHIPPING_TERMS["ja"].replace("対象商品のオンライン決済は、", "オンラインで海外配送に対応している国・地域は、")
+        self.assertEqual(self.review(answer,"ja"),[])
+        self.assertIn("seven online checkout destinations",self.review(answer.replace("アラブ首長国連邦", ""),"ja"))
+
     def test_legacy_price_and_market_claims_fail_even_with_correct_terms(self):
         cases=(
             ("ja", "日本の消費税を除いた価格を適用し、現地通貨で決済します。", "obsolete export price or currency"),

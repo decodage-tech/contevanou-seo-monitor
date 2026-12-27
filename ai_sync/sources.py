@@ -78,7 +78,10 @@ def direct(u):
 def validate_links(urls):
     listed=catalog()
     required=sorted(urls-listed)
-    if len(required)>60:
+    # Shopify can omit reachable product pages from the sitemap. The paced
+    # direct checks still have time to validate up to 100 URLs in the release job.
+    if len(required)>100:
+        print("REFS direct checks needed",len(required),"limit",100,flush=True)
         raise ValueError("missing sitemap coverage")
     missing=[u for u in required if not direct(u)]
     print("REFS",len(urls),"checked,",len(required),"direct,",len(missing),"failed")
