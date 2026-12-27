@@ -6,6 +6,7 @@ from unittest.mock import patch
 import urllib.error
 
 import verify
+from shipping import SHIPPING_TERMS
 
 def error(code=429, headers=None):
     return urllib.error.HTTPError("https://example.invalid/mcp",code,"test",headers or {},None)
@@ -55,7 +56,7 @@ class AskRateLimitTests(unittest.TestCase):
 
     def test_audit_continues_after_recovery(self):
         topics=[("battery","ja","battery",[r"battery"]),next(q for q in verify.QUESTIONS if q[0]=="shipping")]
-        with patch.object(verify,"mcp",side_effect=[None,error(),"battery","We dispatch eligible watches to Singapore by UPS."]) as mcp, patch.object(verify.time,"sleep"):
+        with patch.object(verify,"mcp",side_effect=[None,error(),"battery",SHIPPING_TERMS["en"]]) as mcp, patch.object(verify.time,"sleep"):
             self.assertTrue(verify.ask("endpoint","en",topics))
             self.assertEqual(mcp.call_count,4)
 

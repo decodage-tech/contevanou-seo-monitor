@@ -9,6 +9,7 @@ import urllib.parse
 import xml.etree.ElementTree as ET
 from verify import DOMAINS, MAP, PATHS, UCP, discover, request, sha
 from discovery import check_robots
+from shipping import SHIPPING_SOURCE_PATHS, shipping_conflicts, shipping_policy_gaps
 
 NETWORKS={
     "OAI-SearchBot":"https://openai.com/searchbot.json",
@@ -133,7 +134,7 @@ CORE_SOURCE_PATTERNS={
         "collections/battery-replacement":(r"1,?100",r"1,?650",r"税込",r"他店",r"防水検査"),
         "pages/refund-returns":(r"到着日.{0,20}3日以内",r"初期不良",r"破損"),
         "pages/shipping":(r"日本国内は全国送料無料",r"1営業日以内",r"海外配送",
-                          r"海外販売対象の腕時計.{0,100}にお届けします",r"UPSで配送",
+                          r"海外販売対象の腕時計",r"UPSで配送",
                           r"CITES.{0,70}海外配送の対象外",r"配送条件はDAP",
                           r"\A(?!.*(?:日本国内(?:のみ|に限|に限定)|全世界へ(?:発送|配送)))"),
         "pages/access":(r"4-28-7|4丁目28-7",r"11:00",r"19:30",r"水曜",ACCESS_PARKING["ja"]),
@@ -156,10 +157,15 @@ class VisibleText(HTMLParser):
         super().__init__(convert_charrefs=True)
         self.parts=[]
         self.hidden=0
+        self.descriptions=[]
 
     def handle_starttag(self,tag,attrs):
         if tag in ("script","style","template"):
             self.hidden+=1
+        if tag=="meta":
+            values=dict(attrs)
+            if values.get("name")=="description" and values.get("content"):
+                self.descriptions.append(values["content"])
 
     def handle_endtag(self,tag):
         if tag in ("script","style","template"):
@@ -176,15 +182,35 @@ def core_source_matches(body,patterns):
     content=re.sub(r"\s+"," ",content)
     return [pattern for pattern in patterns if not re.search(pattern,content,re.I)]
 
+def shipping_source_gaps(body,lang):
+    parser=VisibleText()
+    parser.feed(body.decode("utf-8"))
+    text=re.sub(r"\s+", " ", unicodedata.normalize("NFKC", " ".join(parser.parts)))
+    issues=shipping_conflicts(text)+shipping_policy_gaps(text,lang)
+    if any(shipping_conflicts(description) for description in parser.descriptions):
+        issues.append("conflicting shipping metadata")
+    if lang=="ja":
+        fees=(r"10万円未満[^。]{0,25}35,000円",r"10万円以上[^。]{0,25}18,900円")
+    else:
+        fees=(r"35,000[^.!?;]{0,90}below[^.!?;]{0,18}100,000",r"18,900[^.!?;]{0,50}100,000[^.!?;]{0,22}or more")
+    if not all(re.search(fee,text,re.I) for fee in fees):
+        issues.append("UPS shipping fee tiers")
+    if not re.search(r"(?<![a-z])DAP(?![a-z])",text,re.I):
+        issues.append("DAP import charges")
+    return issues
+
 def validate_core_fact_sources():
     for lang,host in zip(("ja","en"),DOMAINS):
-        for path,patterns in CORE_SOURCE_PATTERNS[lang].items():
+        sources={**CORE_SOURCE_PATTERNS[lang], "policies/shipping-policy": ()}
+        for path,patterns in sources.items():
             url="https://"+host+"/"+path
             time.sleep(1.2)
             code,headers,body=request(url)
             if code!=200 or headers.get_content_type()!="text/html":
                 raise ValueError("core fact source unavailable "+url)
             missing=core_source_matches(body,patterns)
+            if "/"+path in SHIPPING_SOURCE_PATHS:
+                missing.extend(shipping_source_gaps(body,lang))
             print("FACT_SOURCE",lang,path,"checks",len(patterns),"missing",len(missing),flush=True)
             if missing:
                 raise ValueError("core fact source changed "+url)

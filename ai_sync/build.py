@@ -9,6 +9,7 @@ from urllib.parse import urlsplit, parse_qs, urlencode
 
 from cloud import check, as_json
 from sources import storefront, BRAND_SOURCES, POLICY_SOURCES
+from shipping import SHIPPING_PRICE, SHIPPING_SCOPE, SHIPPING_TERMS, SHIPPING_TRANSIT, shipping_conflicts
 from verify import DOMAINS, MAP, PATHS, SHOP, QUESTIONS, review_answer, request, sha, utf8
 from discovery import SUPPLEMENT
 from map_directions import GUIDE as MAP_GUIDE_JA
@@ -183,11 +184,11 @@ CURRENT_DISPATCH = ("Delivery within Japan is free. UPS delivery is available fo
 LEGACY_SHIPPING = [
     [
         "対象の腕時計、NANISの対象ジュエリー、対象の時計ストラップは、米国・カナダ・オーストラリア・ニュージーランド・香港・シンガポールへUPSで速やかに発送します。お届け日は配送先と通関状況により異なります。CITESなどで規制される素材のストラップは装着品・付属品も含め対象外です。海外価格は日本の消費税を除いた価格が基準です。送料は割引後の税抜商品小計が日本円換算で10万円未満なら35,000円、10万円以上なら18,900円相当です。DAP条件で、輸入時の関税・税金等は原則として受取人のご負担です。",
-        "対象商品は全世界への配送を個別に承ります。オンライン決済は米国・カナダ・オーストラリア・ニュージーランド・香港・シンガポール・アラブ首長国連邦の7市場に対応しています。その他の国・地域は、ご注文前に品番と配送先をお知らせください。配送可否と送料を確認します。対象は腕時計、NANISの一部ジュエリー、対象の時計ストラップです。CITESなどで規制される素材のストラップは装着品・付属品も含め海外配送できません。東京店では日本の消費税込みの日本円価格を表示し、輸出対象のご注文には日本の消費税を含まない輸出価格を適用します。商品代金と送料は日本円（JPY）で決済します。7市場へのUPS送料は割引後の商品小計（税・送料を除く）が10万円未満なら35,000円、10万円以上なら18,900円です。納期は配送先と通関状況により異なります。DAP条件で、輸入時の関税・税金等は原則として受取人のご負担です。"
+        SHIPPING_TERMS["ja"]
     ],
     [
         "We dispatch eligible watches, selected NANIS jewelry and eligible watch straps promptly by UPS to the United States, Canada, Australia, New Zealand, Hong Kong and Singapore. Delivery times vary by destination and customs clearance. Straps made from materials subject to CITES or other trade restrictions are excluded, including fitted and spare straps. International prices exclude Japanese consumption tax. Shipping is the local equivalent of ¥35,000 below a discounted merchandise subtotal of ¥100,000, or ¥18,900 from ¥100,000, before tax and shipping. Under DAP, the recipient generally pays import duties and taxes on arrival.",
-        "Worldwide shipping is available on request for eligible items. Online checkout is available for the United States, Canada, Australia, New Zealand, Hong Kong, Singapore and the United Arab Emirates. For other destinations, please contact our Tokyo boutique with the reference and destination so we can confirm availability and shipping costs before you order. Eligible items include watches, selected NANIS jewelry and watch straps. Straps restricted under CITES or other trade rules cannot be shipped internationally, including fitted and spare straps. Tokyo boutique prices include Japanese consumption tax. Eligible export orders use a separate price excluding Japanese consumption tax. Merchandise and shipping are charged in JPY. For the seven online destinations, UPS shipping is ¥35,000 below a discounted merchandise subtotal of ¥100,000 and ¥18,900 from ¥100,000, before tax and shipping. Transit times depend on the destination and customs clearance. Under DAP, the recipient generally pays import duties and taxes."
+        SHIPPING_TERMS["en"]
     ]
 ]
 # Prior snapshots may still contain the former export discount. Limit
@@ -201,8 +202,9 @@ OLD_MARKET_TERMS = [
      "International orders use the same JPY price. No Japanese consumption tax is added at checkout."),
     ("Transit times depend on the destination and customs clearance.",
      "UPS transit to the seven online destinations usually takes 1–2 business days after dispatch. Customs clearance or delivery to remote areas may take longer."),
-    ("Eligible export prices exclude it.",
-     "International orders use the same JPY price. No Japanese consumption tax is added at checkout. UPS transit to the seven online destinations usually takes 1–2 business days after dispatch. Customs clearance or delivery to remote areas may take longer."),
+    ("Eligible export prices exclude it.", SHIPPING_PRICE["en"] + " " + SHIPPING_TRANSIT["en"]),
+    ("対象商品は全世界への配送を個別に承ります。", ""),
+    ("Worldwide shipping is available on request for eligible items. ", ""),
 ]
 SHIPPING_TITLES = [
     "海外配送は可能ですか？ / Do you ship internationally?",
@@ -243,6 +245,8 @@ def prepare(rows):
             check("https://en.contevanou.com/pages/shipping" in refs, "missing dispatch policy source")
             answer=scrub(CURRENT_DISPATCH + answer[len(OLD_DISPATCH):])
             check(len(answer)<=4000,"excessive dispatch answer")
+        if title in SHIPPING_TITLES or title == DISPATCH_QUESTION:
+            check(not shipping_conflicts(answer), "conflicting terms in a shipping FAQ")
         key=question_key(title)
         item=(title,answer,refs)
         check(key not in facts or facts[key]==item,"duplicate question with different answer")
@@ -405,8 +409,8 @@ VISITOR_INTENTS=[
     [
         "Can I order a watch for delivery outside Japan?",
         "海外への時計の配送は可能ですか？",
-        "Worldwide shipping is available on request for eligible items. Online checkout covers seven destinations. Please confirm shipping to other destinations with the boutique. UPS and CITES restrictions apply.",
-        "対象商品は全世界への配送を個別に承ります。オンライン決済は7市場に対応しています。その他の仕向地はご注文前にご相談ください。UPSの配送条件やCITESなどによる素材制限があります。",
+        SHIPPING_SCOPE["en"] + " UPS and CITES restrictions apply.",
+        SHIPPING_SCOPE["ja"] + " UPSの配送条件やCITESなどによる素材制限があります。",
         [
             "pages/shipping",
             "pages/inquiry"
@@ -750,11 +754,8 @@ def build(rows,discovery):
                        "Ask us to confirm a particular reference before booking a fitting. "
                        "Tokyo prices are in JPY and include Japanese consumption tax. "
                        "Tax-free shopping is available for eligible visitors at the boutique. "
-                       "International orders use the same JPY price. No Japanese consumption tax is added at checkout. "
-                       "Worldwide shipping is available on request for eligible items. "
-                       "Online checkout covers seven destinations. For other destinations, contact the boutique first. "
-                       "UPS transit to the seven online destinations usually takes 1–2 business days after dispatch. Customs clearance or delivery to remote areas may take longer. "
-                       "CITES restrictions apply. [Shipping terms]("+base+"/pages/shipping)")
+                       + SHIPPING_SCOPE["en"] + " " + SHIPPING_PRICE["en"] + " " + SHIPPING_TRANSIT["en"]
+                       + " CITES restrictions apply. [Shipping terms]("+base+"/pages/shipping)")
         directory="## 公式情報 · Official sources\n\n"+"\n".join(
             "- ["+name+"]("+base+"/"+path+")" for name,path in zip(LABELS,DIRECTORY,strict=True))
         for path in DIRECTORY:

@@ -23,7 +23,7 @@ jobs:
       - name: Protect existing Worker routes
         run: node ai_sync/worker-test.mjs
       - name: Test validation, no-change and rollback cases
-        run: python3 ai_sync/test_release.py > "$RUNNER_TEMP/ai-offline.log"
+        run: python3 -m unittest discover -s ai_sync -p 'test*.py' -v -b > "$RUNNER_TEMP/ai-offline.log"
       - name: Select source without sharing credentials
         id: source
         env:

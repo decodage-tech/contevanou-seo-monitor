@@ -13,6 +13,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from discovery import check_robots
+from shipping import SHIPPING_SOURCE_PATHS, shipping_conflicts, shipping_policy_gaps
 
 DOMAINS = ("www.contevanou.com", "en.contevanou.com")
 SHOP = "7e7d24-a8.myshopify.com"
@@ -58,9 +59,12 @@ QUESTIONS = [
      "For a domestic online purchase with a problem, what is the contact deadline, and is the delivery date included?",
      [r"(?<!\d)3日以内|\bwithin (?:3|three) (?:calendar )?days\b",
       r"(?:到着|受取|お届け)日.{0,12}(?:含|1日目)|(?:count|includ).{0,48}(?:delivery|receipt|arriv)|(?:delivery|receipt|arriv).{0,40}(?:day (?:one|1)|included|first day)"]),
-    ("shipping", "オンラインストアから海外に配送できますか？",
-     "Can you ship an online order overseas?",
-     [r"対象(?:の|商品)|\beligible\b|selected (?:items|products)", r"(?<![a-z])UPS(?![a-z])",
+    ("shipping", "オンラインで海外配送できる国・地域と、その他の配送先の確認方法を教えてください。"
+     "商品代金は東京店と同じ日本円価格ですか？日本の消費税の追加、UPS発送後の日数の目安、CITES対象ストラップの制限も教えてください。",
+     "Which overseas destinations can check out online, and how can I check another destination? Is the merchandise price "
+     "the same as in your Tokyo boutique and charged in JPY? Please explain any Japanese consumption tax added at checkout, "
+     "the usual UPS transit time after dispatch, and whether you ship CITES-restricted straps.",
+     [r"対象(?:の|商品|7(?:市場|つ))|配送可否|\beligib(?:le|ility)\b|selected (?:items|products)", r"(?<![a-z])UPS(?![a-z])",
       r"海外|米国|カナダ|オーストラリア|ニュージーランド|香港|シンガポール|"
       r"international|overseas|United States|Canada|Australia|New Zealand|Hong Kong|Singapore",
       r"配送|発送|お届け|\b(?:ship|ships|shipping|deliver|delivery|dispatch)\b"]),
@@ -167,27 +171,16 @@ def mcp(endpoint, number, question, lang):
               "related_page_form",booking_urls(links,lang),flush=True)
     return unicodedata.normalize("NFKC",answer)
 
-def review_answer(s,lang,patterns,topic=None):
+def review_answer(s,lang,patterns,topic=None,complete=False):
     missing=[n for n,p in enumerate(patterns,1) if not re.search(p,s,re.I)]
     if (lang=="ja") != bool(re.search("[ぁ-んァ-ン]",s)):
         missing.append("language")
     if topic in ("visit","appointment","direct") and not check_booking_urls(s,lang,topic):
         missing.append("localized URL")
     if topic=="shipping":
-        # Only the qualified, request-based statement is compatible with
-        # restricted destinations. Keep checking the rest for contradictions.
-        policy = s
-        if re.search(r"(?i)online checkout|オンライン決済", s) and re.search(r"(?i)CITES|ワシントン条約", s):
-            policy = re.sub(r"(?i)worldwide shipping is available on request for eligible items\.", "", policy)
-            policy = policy.replace("対象商品は全世界への配送を個別に承ります。", "")
-            policy = policy.replace("CITESなどで規制される素材のストラップは装着品・付属品も含め海外配送できません。", "")
-        if re.search(r"日本国内(?:のみ|に限|に限定)|海外(?:への)?(?:配送|発送)(?:は|も)?(?:不可|できません|していません)|"
-                     r"全世界|すべての(?:国|商品)|worldwide|all (?:countries|destinations|items)|"
-                     r"\bJapan only\b|limited to Japan|only (?:within|to addresses in|to|in) Japan\b|"
-                     r"(?:do not|don't|cannot|can't) (?:ship|deliver|dispatch) (?:eligible|internationally|overseas|abroad)|"
-                     r"no international (?:shipping|delivery)|"
-                     r"international (?:shipping|delivery) is (?:unavailable|not (?:available|offered))",policy,re.I):
-            missing.append("conflicting shipping")
+        missing.extend(shipping_conflicts(s))
+        if complete:
+            missing.extend(shipping_policy_gaps(s,lang))
     elif topic=="returns":
         if re.search(r"(?<!\d)[27]日以内|\b(?:2|two|7|seven) (?:calendar )?days\b",s,re.I):
             missing.append("conflicting deadline")
@@ -212,7 +205,7 @@ def check_sources(s,lang,topics):
     answers=[re.split(r"\n\n(?:Sources|参照) · ",r.partition("\n")[2])[0] for r in rows]
     supported=True
     for name,_,_,patterns in topics:
-        count=sum(not review_answer(a,lang,patterns,name) for a in answers)
+        count=sum(not review_answer(a,lang,patterns,name,complete=True) for a in answers)
         print("CONSISTENCY",lang,name,"supporting FAQ",count)
         supported &= count>0
     return supported
@@ -269,7 +262,7 @@ def ask(endpoint,lang,topics=QUESTIONS,raise_on_throttle=False):
                 elapsed=round(1000*(time.monotonic()-start))
                 if not attempt:
                     got+=1
-                missing=review_answer(s,lang,patterns,topic)
+                missing=review_answer(s,lang,patterns,topic,complete=True)
                 # Never publish a raw answer. Record both first-pass and retry evidence.
                 print("ASK" if not attempt else "ASK_RECHECK",lang,topic,"200",len(s),
                       sha(s.encode())[:16],"ms",elapsed,"review",missing,flush=True)
@@ -296,12 +289,13 @@ def ask(endpoint,lang,topics=QUESTIONS,raise_on_throttle=False):
 
 def verify(expected=None, questions=False, strict=False, booking=False):
     topics=BOOKING_TOPICS if booking else QUESTIONS
+    shipping_paths=SHIPPING_SOURCE_PATHS if strict and questions and not booking else ()
     ok=True
     endpoints={}
     versions=set()
     for lang,host in zip(("ja","en"),DOMAINS):
         documents=[]
-        for path in (*PATHS,UCP,"/robots.txt","/","/pages/access","/pages/visit-reservation"):
+        for path in (*PATHS,UCP,"/robots.txt","/","/pages/access","/pages/visit-reservation",*shipping_paths):
             try:
                 code,headers,b=request("https://"+host+path)
                 ct=headers.get("Content-Type","").lower()
@@ -342,6 +336,10 @@ def verify(expected=None, questions=False, strict=False, booking=False):
                         check_robots(s,host,(*PATHS,UCP,"/sitemap.xml","/pages/visit-reservation"))
                 else:
                     valid &= mime=="text/html" and ("コントワーヌ" in s or "CONTÉVANOU" in s)
+                    if path in shipping_paths:
+                        from sources import shipping_source_gaps
+                        flags.extend(shipping_source_gaps(b,lang))
+                        valid &= not flags
                 print("CHECK",lang,path,code,mime,len(b),digest,"ok" if valid else "failed","etag",bool(headers.get("ETag")),"cache",re.sub(r"[^a-zA-Z0-9,= -]","",cache)[:65],"missing",flags,flush=True)
                 ok &= valid
             except Exception as e:

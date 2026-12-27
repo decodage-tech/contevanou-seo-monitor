@@ -56,7 +56,8 @@ class Checks(TestCase):
             self.assertNotIn(b"the local equivalent",body)
             if name.startswith("en."):
                 self.assertIn(b"JPY and include Japanese consumption tax",body)
-                self.assertIn(b"Worldwide shipping is available on request for eligible items.",body)
+                self.assertIn(b"For other destinations, contact the boutique before ordering",body)
+                self.assertNotIn(b"Worldwide shipping",body)
         checks=next(q[3] for q in QUESTIONS if q[0]=="shipping")
         limited=("Worldwide shipping is available on request for eligible items. "
                  "Online checkout covers seven destinations. UPS and CITES restrictions apply to international orders.")

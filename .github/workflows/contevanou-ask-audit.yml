@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
-    paths: ['.github/workflows/contevanou-ask-audit.yml', 'ai_sync/verify.py', 'ai_sync/test_ask_rate_limit.py']
+    paths: ['.github/workflows/contevanou-ask-audit.yml', 'ai_sync/verify.py', 'ai_sync/shipping.py', 'ai_sync/sources.py', 'ai_sync/test_ask_rate_limit.py', 'ai_sync/test_shipping.py']
 permissions:
   contents: read
 concurrency:
@@ -17,8 +17,8 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
-      - name: Test Ask MCP retry behavior offline
-        run: python3 -m unittest discover -s ai_sync -p test_ask_rate_limit.py -v -b
+      - name: Test Ask MCP retry and shipping behavior offline
+        run: python3 -m unittest discover -s ai_sync -p 'test*.py' -v -b
       - name: Test public files and live Japanese and English Ask responses
         env:
           CONTEVANOU_ASK_INTERVAL: '240'
