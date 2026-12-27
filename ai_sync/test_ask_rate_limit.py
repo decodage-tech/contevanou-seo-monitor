@@ -54,13 +54,13 @@ class AskRateLimitTests(unittest.TestCase):
                 sleep.assert_not_called()
 
     def test_audit_continues_after_recovery(self):
-        topics=[("battery","ja","battery",[r"battery"]),("shipping","ja","shipping",[r"Japan only"])]
-        with patch.object(verify,"mcp",side_effect=[None,error(),"battery","Japan only"]) as mcp, patch.object(verify.time,"sleep"):
+        topics=[("battery","ja","battery",[r"battery"]),next(q for q in verify.QUESTIONS if q[0]=="shipping")]
+        with patch.object(verify,"mcp",side_effect=[None,error(),"battery","We dispatch eligible watches to Singapore by UPS."]) as mcp, patch.object(verify.time,"sleep"):
             self.assertTrue(verify.ask("endpoint","en",topics))
             self.assertEqual(mcp.call_count,4)
 
     def test_exhaustion_does_not_pass(self):
-        topics=[("battery","ja","battery",[r"battery"]),("shipping","ja","shipping",[r"Japan only"])]
+        topics=[("battery","ja","battery",[r"battery"]),next(q for q in verify.QUESTIONS if q[0]=="shipping")]
         with patch.object(verify,"mcp",side_effect=[None,error(),error(),error(),error()]) as mcp, patch.object(verify.time,"sleep"):
             self.assertFalse(verify.ask("endpoint","en",topics))
             self.assertEqual(mcp.call_count,5)
@@ -72,7 +72,7 @@ class AskRateLimitTests(unittest.TestCase):
             sleep.assert_called_once_with(3600)
 
     def test_throttle_propagates_to_bilingual_audit(self):
-        topics=[("battery","ja","battery",[r"battery"]),("shipping","ja","shipping",[r"Japan only"])]
+        topics=[("battery","ja","battery",[r"battery"]),next(q for q in verify.QUESTIONS if q[0]=="shipping")]
         with patch.object(verify,"mcp",side_effect=[None,error(headers={"Retry-After":"7200"})]) as mcp, patch.object(verify.time,"sleep"):
             with self.assertRaises(urllib.error.HTTPError) as ctx:
                 verify.ask("endpoint","en",topics,raise_on_throttle=True)

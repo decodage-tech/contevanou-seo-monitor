@@ -31,6 +31,65 @@ class Memory:
         return self.values.get(key) if optional else self.values[key]
 
 class Checks(TestCase):
+    def test_watch_directory_is_corrected_only_in_the_two_published_answers(self):
+        rows = [row(i) for i in range(600)]
+        replacements = (
+            ("コントワーヌでG-SHOCKを購入・試着できますか？",
+             "コントワーヌでは現在、G-SHOCKの取り扱いはございません。", "www"),
+            ("Does CONTÉVANOU carry G-SHOCK watches in Tokyo?",
+             "No. CONTÉVANOU does not currently carry G-SHOCK watches.", "en"),
+        )
+        expected = copy.deepcopy(rows)
+        for i, (title, message, subdomain) in enumerate(replacements):
+            base = "https://" + subdomain + ".contevanou.com"
+            for target, path in ((rows, "/collections"), (expected, "/pages/watch-collection")):
+                target[i].update(title=title, answer=message + "\n" + base + path,
+                                 refs=json.dumps([base + path]))
+        original = copy.deepcopy(rows)
+        origin = {h: ["https://" + SHOP + "/api/ucp/mcp", "2026-08-25"] for h in DOMAINS}
+        actual = build(rows, origin)
+        self.assertEqual(rows, original)
+        self.assertEqual(actual, build(expected, origin))
+        self.assertEqual(len(actual[1]), 6)
+        normalized = prepare(expected)
+        for i in range(2):
+            target = json.loads(expected[i]["refs"])[0]
+            self.assertIn(target, actual[2])
+            self.assertNotIn(json.loads(rows[i]["refs"])[0], actual[2])
+            for host in DOMAINS:
+                self.assertIn(expected[i]["answer"], actual[1][host + "/llms-full.txt"].decode())
+            for field in ("answer", "refs"):
+                mixed = copy.deepcopy(rows)
+                mixed[i][field] = expected[i][field]
+                self.assertEqual(prepare(mixed), normalized)
+        for item in rows[:2]:
+            item["published"] = "false"
+        self.assertFalse(any("G-SHOCK" in q for q, _, _ in prepare(rows + [row(0), row(1)])))
+
+    def test_watch_directory_never_expands_the_url_allowlist(self):
+        title = "Does CONTÉVANOU carry G-SHOCK watches in Tokyo?"
+        old = "https://en.contevanou.com/collections"
+        answer = "No. CONTÉVANOU does not currently carry G-SHOCK watches.\n"
+        for bad in (old, "https://www.contevanou.com/collections",
+                    "https://en.contevanou.com.evil.test/collections", "https://en.contevanou.com@evil.test/collections",
+                    "http://en.contevanou.com/collections", old + "/", old + "?next=private",
+                    old + "#fragment", old + "/%2Fadmin", old + "/%2e%2e", old + "/%255C",
+                    old + "/../pages/access", old + "/private/path", old + ".json"):
+            with self.subTest(url=bad), self.assertRaises(Abort):
+                safe_url(bad)
+            for field in ("answer", "refs"):
+                r = dict(row(0), title="Unrelated question" if bad == old else title, answer=answer)
+                r[field] = answer + bad if field == "answer" else json.dumps([bad])
+                with self.subTest(field=field, url=bad), self.assertRaises(Abort) as denied:
+                    prepare([r])
+                self.assertNotIn("FAQ count", str(denied.exception))
+                self.assertNotIn(bad, str(denied.exception))
+        for text in ("Changed answer\n" + old, answer + old + "\nhttps://example.org/private"):
+            with self.assertRaisesRegex(Abort, "unapproved link"):
+                prepare([dict(row(0), title=title, answer=text, refs=json.dumps([old]))])
+        with self.assertRaisesRegex(Abort, "invalid references"):
+            prepare([dict(row(0), title=title, answer=answer, refs=json.dumps({old: "bad"}))])
+
     def test_confirmed_product_and_both_visit_destinations_follow_active_facts(self):
         from build import published_citations
         info="https://en.contevanou.com/pages/visit-reservation"
@@ -230,6 +289,59 @@ class Checks(TestCase):
             self.assertFalse(any(q in body.decode() for q in MAP_QUESTIONS_JA))
         with self.assertRaises(Abort):
             build(rows+[dict(questions[1],answer="店舗地図 "+MAP)],profile)
+
+    def test_shipping_requires_evidence_for_both_scopes(self):
+        from sources import CORE_SOURCE_PATTERNS, core_source_matches
+        for lang, text, contradiction in [
+            ("ja", "日本国内は全国送料無料。1営業日以内に発送。海外配送。"
+             "海外販売対象の腕時計をシンガポールにお届けします。UPSで配送。"
+             "CITES規制品は海外配送の対象外。配送条件はDAP。", "発送は日本国内のみです。"),
+            ("en", "Free delivery throughout Japan. Within one business day. Domestic shipping in Japan. "
+             "International shipping. We ship eligible wristwatches to Singapore. Orders ship via UPS. "
+             "We do not ship straps subject to CITES. Delivery is DAP.", "We ship worldwide.")]:
+            patterns = CORE_SOURCE_PATTERNS[lang]["pages/shipping"]
+            self.assertFalse(core_source_matches(text.encode(), patterns))
+            for bad in (contradiction, text + contradiction, text.replace("CITES", ""),
+                        text.replace("UPS", ""), text.replace("DAP", ""), "<script>" + text + "</script>"):
+                self.assertTrue(core_source_matches(bad.encode(), patterns))
+
+    def test_shipping_ask_rejects_blanket_coverage_or_denial(self):
+        patterns = next(p for name, _, _, p in QUESTIONS if name == "shipping")
+        for lang, text, conflicts in [
+            ("ja", "対象商品は一部の海外地域へUPSで配送します。",
+             ("日本国内のみです。", "全世界へ配送します。", "海外発送はできません。")),
+            ("en", "We dispatch eligible watches to Singapore by UPS.",
+             ("Japan only.", "We ship worldwide.", "We do not ship internationally."))]:
+            self.assertFalse(review_answer(text, lang, patterns, "shipping"))
+            self.assertTrue(review_answer(text.replace("UPS", ""), lang, patterns, "shipping"))
+            for conflict in conflicts:
+                self.assertTrue(review_answer(text + " " + conflict, lang, patterns, "shipping"))
+
+    def test_dispatch_correction_is_narrow_and_keeps_the_source(self):
+        from build import DISPATCH_QUESTION, OLD_DISPATCH, CURRENT_DISPATCH
+        url = "https://en.contevanou.com/pages/shipping"
+        suffix = " Allow one business day for dispatch.\n\n" + url
+        rows = [row(i) for i in range(600)]
+        rows[0].update(title=DISPATCH_QUESTION, answer=OLD_DISPATCH + suffix, refs=json.dumps([url]))
+        origin = {h: ["https://" + SHOP + "/api/ucp/mcp", "2026-08-25"] for h in DOMAINS}
+        old = copy.deepcopy(rows)
+        result = build(rows, origin)
+        self.assertEqual(rows, old)
+        for route, data in result[1].items():
+            self.assertNotIn(OLD_DISPATCH, data.decode())
+            self.assertNotIn("日本国内のみ", data.decode())
+            if route.endswith("/llms-full.txt"):
+                self.assertIn(CURRENT_DISPATCH + suffix, data.decode())
+        rows[0]["answer"] = CURRENT_DISPATCH + suffix
+        self.assertEqual(build(rows, origin), result)
+        rows[0]["answer"] = "A newer merchant answer." + suffix
+        self.assertIn((DISPATCH_QUESTION, rows[0]["answer"], [url]), prepare(rows))
+        rows[0].update(answer=OLD_DISPATCH + suffix, refs=row(0)["refs"])
+        with self.assertRaisesRegex(Abort, "missing dispatch policy source"):
+            build(rows, origin)
+        rows[0].update(title="Other question", refs=json.dumps([url]))
+        with self.assertRaisesRegex(Abort, "obsolete domestic-only"):
+            build(rows, origin)
 
     def test_parking_requires_published_local_guidance(self):
         from sources import CORE_SOURCE_PATTERNS, core_source_matches

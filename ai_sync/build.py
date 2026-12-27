@@ -53,7 +53,7 @@ DIRECTORY=("pages/watch-collection","pages/faq","pages/japan-tax-free-watch-jewe
            "collections/battery-replacement","collections/collections-minase","collections/trilobe",
            "collections/collections-czapek","collections/orient-star")
 LABELS=("時計ブランド一覧 · Watch brands","よくあるご質問 · FAQ","免税のご案内 · Tax-free shopping",
-        "国内配送 · Shipping within Japan","返品・交換のご連絡 · Reporting a problem with an order",
+        "配送案内 · Shipping and delivery","返品・交換のご連絡 · Reporting a problem with an order",
         "電池交換・メンテナンス · Battery replacement and watch service","MINASE","TRILOBE","CZAPEK","ORIENT STAR")
 LOCAL_SERVICE=re.compile(r"^新宿・初台(?:で腕時計の電池交換|・参宮橋周辺で腕時計の修理)|"
                          r"^How much does a watch battery replacement cost near Shinjuku|"
@@ -162,6 +162,34 @@ def obsolete_identity(value):
 def question_key(title):
     return re.sub(r"[\s?。!]+","",unicodedata.normalize("NFKC",title).casefold())
 
+# The store's "OUR BRANDS" destination is the watch directory. Only repair
+# a complete URL line or reference in the matching published FAQ. Do not
+# admit /collections to storefront(), or bypass scrub() or safe_url().
+WATCH_DIRECTORY_FAQS = {
+    "コントワーヌでG-SHOCKを購入・試着できますか？":
+        ("https://www.contevanou.com", "コントワーヌでは現在、G-SHOCKの取り扱いはございません。"),
+    "Does CONTÉVANOU carry G-SHOCK watches in Tokyo?":
+        ("https://en.contevanou.com", "No. CONTÉVANOU does not currently carry G-SHOCK watches."),
+}
+
+def watch_directory_links(title, answer, refs):
+    rule = WATCH_DIRECTORY_FAQS.get(title)
+    if not rule or not answer.startswith(rule[1]):
+        return answer, refs
+    base = rule[0]
+    old, new = base + "/collections", base + "/pages/watch-collection"
+    lines = answer.replace("\r\n", "\n").split("\n")
+    return ("\n".join(new if line == old else line for line in lines),
+            [new if url == old else url for url in refs])
+
+# Only the legacy dispatch FAQ had this superseded opening. Retain the
+# merchant's timing, caveats and links. Stop substituting as soon as the
+# source changes. A changed shipping page must still pass the release gates.
+DISPATCH_QUESTION = "How quickly does CONTÉVANOU dispatch domestic online orders, and does it ship internationally?"
+OLD_DISPATCH = "Online orders are delivered only to addresses in Japan, with free domestic shipping."
+CURRENT_DISPATCH = ("Delivery within Japan is free. UPS delivery is available for eligible items "
+                    "to selected international destinations. See the shipping guide for restrictions.")
+
 def prepare(rows):
     facts={}
     for row in rows:
@@ -170,7 +198,10 @@ def prepare(rows):
         check(row.get("source") in (None,"manual") and row.get("title") and row.get("answer"),"incomplete FAQ")
         title=scrub(row["title"])
         check("\n" not in title and len(title)<350 and not URL.search(title),"bad title")
-        answer=scrub(row["answer"])
+        refs=json.loads(row["refs"])
+        check(isinstance(refs,list) and all(isinstance(u,str) for u in refs),"invalid references")
+        answer,refs=watch_directory_links(title,row["answer"],refs)
+        answer=scrub(answer)
         answer=re.split(FOOTERS,answer,maxsplit=1)[0].strip()
         answer=normalize_store_identity(answer)
         check(not obsolete_identity(answer) and not obsolete_identity(title),"obsolete CONTÉVANOU identity")
@@ -178,8 +209,12 @@ def prepare(rows):
             check(not re.search(r"(?<!\d)[27]日以内|\b(?:two|seven|2|7) (?:calendar )?days\b",answer,re.I),
                   "obsolete domestic return notification deadline")
         check(5<=len(answer)<=4000,"empty or excessive answer")
-        refs=list(dict.fromkeys(safe_url(u) for u in json.loads(row["refs"])))
+        refs=list(dict.fromkeys(safe_url(u) for u in refs))
         check(1<=len(refs)<=20 and any(storefront(u) for u in refs),"missing official reference")
+        if title == DISPATCH_QUESTION and answer.startswith(OLD_DISPATCH + " "):
+            check("https://en.contevanou.com/pages/shipping" in refs, "missing dispatch policy source")
+            answer=scrub(CURRENT_DISPATCH + answer[len(OLD_DISPATCH):])
+            check(len(answer)<=4000,"excessive dispatch answer")
         key=question_key(title)
         item=(title,answer,refs)
         check(key not in facts or facts[key]==item,"duplicate question with different answer")
@@ -342,8 +377,8 @@ VISITOR_INTENTS=[
     [
         "Can I order a watch for delivery outside Japan?",
         "海外への時計の配送は可能ですか？",
-        "Online shipping is limited to Japan. International visitors planning a purchase during their stay should discuss in-store purchase or eligible domestic delivery arrangements with the boutique.",
-        "オンライン配送は日本国内のみです。訪日中の購入を予定される方は店頭購入または国内配送の可否を店舗へご相談ください。",
+        "UPS delivery is available for eligible items to selected destinations. Check the shipping guide for destination and material restrictions before ordering.",
+        "対象商品は一部の国・地域へUPSで配送できます。ご注文前に配送案内で対象地域と素材の制限をご確認ください。",
         [
             "pages/shipping",
             "pages/inquiry"
@@ -426,8 +461,8 @@ CORE_FACTS=(
      ("collections/battery-replacement","pages/inquiry")),
     ("Domestic online orders: delivery and returns",
      "国内通販の配送と返品・交換",
-     "Online orders ship only to addresses in Japan, with free nationwide delivery. In-stock orders normally dispatch within one business day after payment confirmation, subject to store closures and order checks. Typical transit after dispatch: Honshu 1–2 days, Hokkaido and Kyushu 2–3 days, Okinawa and remote islands 3 days or more. For a defective, damaged or incorrect delivery, contact the boutique within three calendar days, counting the delivery date as day one. Change-of-mind returns are generally not accepted. Applicable statutory rights and manufacturer warranties remain unaffected.",
-     "オンライン注文の配送先は日本国内のみで、全国送料無料です。在庫商品は通常、決済確認後1営業日以内に発送します（休業日・注文確認等により遅れる場合あり）。発送後の目安は本州1〜2日、北海道・九州2〜3日、沖縄・離島3日以上です。初期不良・配送中の破損・誤配送は到着日を含め3日以内にご連絡ください。お客様都合の返品・交換は原則不可です。適用される法令上の権利やメーカー保証を妨げるものではありません。",
+     "Delivery within Japan is free. In-stock orders normally dispatch within one business day after payment confirmation, subject to store closures and order checks. Typical transit after dispatch: Honshu 1–2 days, Hokkaido and Kyushu 2–3 days, Okinawa and remote islands 3 days or more. For a defective, damaged or incorrect delivery, contact the boutique within three calendar days, counting the delivery date as day one. Change-of-mind returns are generally not accepted. Applicable statutory rights and manufacturer warranties remain unaffected.",
+     "日本国内への配送は全国送料無料です。在庫商品は通常、決済確認後1営業日以内に発送します（休業日・注文確認等により遅れる場合あり）。発送後の目安は本州1〜2日、北海道・九州2〜3日、沖縄・離島3日以上です。初期不良・配送中の破損・誤配送は到着日を含め3日以内にご連絡ください。お客様都合の返品・交換は原則不可です。適用される法令上の権利やメーカー保証を妨げるものではありません。",
      ("pages/refund-returns","pages/shipping")),
     ("Tax refund for eligible visitors to Japan",
      "訪日旅行者の免税・リファンド方式",
@@ -446,8 +481,8 @@ CORE_FACTS=(
      ("pages/watch-collection","pages/access","pages/visit-reservation","pages/inquiry")),
     ("What should I confirm before buying a watch during a trip to Tokyo?",
      "東京旅行中の腕時計購入前に確認すべきこと",
-     "Confirm the exact model reference, current tax-inclusive price, display availability, manufacturer warranty and payment arrangements directly with the boutique. Eligible visitors should bring their original passport and confirm the refund procedure before purchasing. Online delivery is limited to Japan; international shipping is not offered.",
-     "品番、現行税込価格、展示・在庫状況、メーカー保証、支払い方法を店舗へご確認ください。免税購入対象の旅行者は旅券原本を持参し、購入前に還付手続きをご確認ください。オンライン配送先は日本国内のみです。",
+     "Confirm the exact model reference, current tax-inclusive price, display availability, manufacturer warranty and payment arrangements directly with the boutique. Eligible visitors should bring their original passport and confirm the refund procedure before purchasing. Check the shipping guide for eligible destinations and products.",
+     "品番、現行税込価格、展示・在庫状況、メーカー保証、支払い方法を店舗へご確認ください。免税購入対象の旅行者は旅券原本を持参し、購入前に還付手続きをご確認ください。配送できる地域と商品は配送案内でご確認ください。",
      ("pages/watch-collection","pages/inquiry","pages/japan-tax-free-watch-jewelry-dealer","pages/shipping")),
 )
 
@@ -730,6 +765,10 @@ def build(rows,discovery):
         for path,body in zip(PATHS,(guide,index,full)):
             body=published_citations(body,h,facts)
             check(not obsolete_identity(body),"obsolete CONTÉVANOU founding-year statement in generated output")
+            check(not re.search(r"オンライン(?:注文の)?配送(?:先)?は日本国内のみ|"
+                                r"online (?:orders (?:are delivered|ship) only to addresses in Japan|"
+                                r"(?:delivery|shipping) is limited to Japan)|international shipping is not offered",
+                                body,re.I),"obsolete domestic-only shipping claim")
             data=(body.strip()+"\n").encode()
             check(1000<len(data)<1_900_000 and "CONTÉVANOU" in utf8(data) and MAP in body,"bad output")
             files[h+path]=data

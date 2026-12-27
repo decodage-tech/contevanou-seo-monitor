@@ -132,13 +132,20 @@ CORE_SOURCE_PATTERNS={
     "ja":{
         "collections/battery-replacement":(r"1,?100",r"1,?650",r"税込",r"他店",r"防水検査"),
         "pages/refund-returns":(r"到着日.{0,20}3日以内",r"初期不良",r"破損"),
-        "pages/shipping":(r"日本国内.{0,20}(?:のみ|限定|限り)",r"1営業日以内",r"全国送料無料"),
+        "pages/shipping":(r"日本国内は全国送料無料",r"1営業日以内",r"海外配送",
+                          r"海外販売対象の腕時計.{0,100}にお届けします",r"UPSで配送",
+                          r"CITES.{0,70}海外配送の対象外",r"配送条件はDAP",
+                          r"\A(?!.*(?:日本国内(?:のみ|に限|に限定)|全世界へ(?:発送|配送)))"),
         "pages/access":(r"4-28-7|4丁目28-7",r"11:00",r"19:30",r"水曜",ACCESS_PARKING["ja"]),
     },
     "en":{
         "collections/battery-replacement":(r"1,?100",r"1,?650",r"(?:include tax|tax.inclusive)",r"other retailers",r"water.resistance"),
         "pages/refund-returns":(r"three calendar days|3 calendar days",r"delivery date as day (?:one|1)",r"defective",r"damaged"),
-        "pages/shipping":(r"Japan only|only within Japan|limited to Japan",r"do not ship internationally|domestic shipping",r"within (?:one|1) business day",r"free (?:shipping|delivery)"),
+        "pages/shipping":(r"free (?:shipping|delivery) throughout Japan", r"within (?:one|1) business day",
+                          r"Domestic shipping in Japan",r"International shipping",r"We ship eligible wristwatches",
+                          r"ship via UPS",r"do not ship straps.{0,80}CITES",r"Delivery is DAP",
+                          r"\A(?!.*(?:Japan only|only (?:within|to addresses in) Japan|limited to Japan|"
+                          r"do not ship internationally|ship worldwide))"),
         "pages/access":(r"4-28-7",r"11:00",r"7:30|19:30",r"Wednesday",ACCESS_PARKING["en"]),
         "pages/japan-tax-free-watch-jewelry-dealer":(r"November 1, 2026",r"90 days",r"customs confirmation",r"tax.inclusive",r"passport"),
     },

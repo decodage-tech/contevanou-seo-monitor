@@ -60,7 +60,10 @@ QUESTIONS = [
       r"(?:到着|受取|お届け)日.{0,12}(?:含|1日目)|(?:count|includ).{0,48}(?:delivery|receipt|arriv)|(?:delivery|receipt|arriv).{0,40}(?:day (?:one|1)|included|first day)"]),
     ("shipping", "オンラインストアから海外に配送できますか？",
      "Can you ship an online order overseas?",
-     [r"日本国内(?:のみ|に限|に限定)|only (?:to |within |in |for ).{0,36}Japan\b|(?:within |in |to )Japan only\b|limited to .{0,24}Japan\b"]),
+     [r"対象(?:の|商品)|\beligible\b|selected (?:items|products)", r"(?<![a-z])UPS(?![a-z])",
+      r"海外|米国|カナダ|オーストラリア|ニュージーランド|香港|シンガポール|"
+      r"international|overseas|United States|Canada|Australia|New Zealand|Hong Kong|Singapore",
+      r"配送|発送|お届け|\b(?:ship|ships|shipping|deliver|delivery|dispatch)\b"]),
     ("visit", "コントワーヌの来店予約の方法と公式予約ページのURLを教えてください。",
      "How can I book a visit to your boutique? Please give the official appointment URL.",
      [r"予約|appoint|book|reserv", r"/pages/visit-reservation"]),
@@ -136,7 +139,12 @@ def review_answer(s,lang,patterns,topic=None):
     if (lang=="ja") != bool(re.search("[ぁ-んァ-ン]",s)):
         missing.append("language")
     if topic=="shipping":
-        if re.search(r"海外(?:への)?(?:配送|発送)(?:は|も)?(?:可能|できます)|\bwe (?:can )?ship (?:worldwide|internationally|overseas)",s,re.I):
+        if re.search(r"日本国内(?:のみ|に限|に限定)|海外(?:への)?(?:配送|発送)(?:は|も)?(?:不可|できません|していません)|"
+                     r"全世界|すべての(?:国|商品)|worldwide|all (?:countries|destinations|items)|"
+                     r"\bJapan only\b|limited to Japan|only (?:within|to addresses in|to|in) Japan\b|"
+                     r"(?:do not|don't|cannot|can't) (?:ship|deliver|dispatch) (?:eligible|internationally|overseas|abroad)|"
+                     r"no international (?:shipping|delivery)|"
+                     r"international (?:shipping|delivery) is (?:unavailable|not (?:available|offered))",s,re.I):
             missing.append("conflicting shipping")
     elif topic=="returns":
         if re.search(r"(?<!\d)[27]日以内|\b(?:2|two|7|seven) (?:calendar )?days\b",s,re.I):
