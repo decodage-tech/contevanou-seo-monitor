@@ -31,45 +31,38 @@ class Memory:
         return self.values.get(key) if optional else self.values[key]
 
 class Checks(TestCase):
-    def test_watch_directory_is_corrected_only_in_the_two_published_answers(self):
+    def test_retired_questions_never_contribute_answers_or_links(self):
         rows = [row(i) for i in range(600)]
-        replacements = (
-            ("コントワーヌでG-SHOCKを購入・試着できますか？",
-             "コントワーヌでは現在、G-SHOCKの取り扱いはございません。", "www"),
-            ("Does CONTÉVANOU carry G-SHOCK watches in Tokyo?",
-             "No. CONTÉVANOU does not currently carry G-SHOCK watches.", "en"),
-        )
-        expected = copy.deepcopy(rows)
-        for i, (title, message, subdomain) in enumerate(replacements):
-            base = "https://" + subdomain + ".contevanou.com"
-            for target, path in ((rows, "/collections"), (expected, "/pages/watch-collection")):
-                target[i].update(title=title, answer=message + "\n" + base + path,
-                                 refs=json.dumps([base + path]))
-        original = copy.deepcopy(rows)
         origin = {h: ["https://" + SHOP + "/api/ucp/mcp", "2026-08-25"] for h in DOMAINS}
-        actual = build(rows, origin)
-        self.assertEqual(rows, original)
-        self.assertEqual(actual, build(expected, origin))
-        self.assertEqual(len(actual[1]), 6)
-        normalized = prepare(expected)
-        for i in range(2):
-            target = json.loads(expected[i]["refs"])[0]
-            self.assertIn(target, actual[2])
-            self.assertNotIn(json.loads(rows[i]["refs"])[0], actual[2])
-            for host in DOMAINS:
-                self.assertIn(expected[i]["answer"], actual[1][host + "/llms-full.txt"].decode())
-            for field in ("answer", "refs"):
-                mixed = copy.deepcopy(rows)
-                mixed[i][field] = expected[i][field]
-                self.assertEqual(prepare(mixed), normalized)
-        for item in rows[:2]:
-            item["published"] = "false"
-        self.assertFalse(any("G-SHOCK" in q for q, _, _ in prepare(rows + [row(0), row(1)])))
+        baseline = build(rows, origin)
+        retired = []
+        for title, host in (
+                ("コントワーヌでG-SHOCKを購入・試着できますか？", "www.contevanou.com"),
+                ("Does CONTÉVANOU carry G-SHOCK watches in Tokyo?", "en.contevanou.com")):
+            old = "https://" + host + "/collections"
+            unique = "https://" + host + "/pages/retired-faq-only"
+            retired.append(dict(row(601), title=title, answer="Retired answer.\n" + old,
+                                refs=json.dumps([old, unique])))
+        for published in ("true", "false"):
+            for r in retired:
+                r["published"] = published
+            before = copy.deepcopy(retired)
+            actual = build(rows + retired, origin)
+            self.assertEqual(retired, before)
+            self.assertEqual(actual, baseline)
+            for data in actual[1].values():
+                self.assertNotIn(b"G-SHOCK", data)
+                self.assertNotIn(b"retired-faq-only", data)
+        for r in retired:
+            with self.assertRaisesRegex(Abort, "unapproved link"):
+                prepare([dict(r, published="true", title=r["title"] + " changed")])
+        with self.assertRaisesRegex(Abort, "retired brand"):
+            build(rows + [dict(row(700), answer="https://en.contevanou.com/collections/g-shock")], origin)
 
-    def test_watch_directory_never_expands_the_url_allowlist(self):
-        title = "Does CONTÉVANOU carry G-SHOCK watches in Tokyo?"
+    def test_unrelated_urls_still_require_approval(self):
+        title = "Unrelated question"
         old = "https://en.contevanou.com/collections"
-        answer = "No. CONTÉVANOU does not currently carry G-SHOCK watches.\n"
+        answer = "Please see the official page.\n"
         for bad in (old, "https://www.contevanou.com/collections",
                     "https://en.contevanou.com.evil.test/collections", "https://en.contevanou.com@evil.test/collections",
                     "http://en.contevanou.com/collections", old + "/", old + "?next=private",
@@ -78,7 +71,7 @@ class Checks(TestCase):
             with self.subTest(url=bad), self.assertRaises(Abort):
                 safe_url(bad)
             for field in ("answer", "refs"):
-                r = dict(row(0), title="Unrelated question" if bad == old else title, answer=answer)
+                r = dict(row(0), title=title, answer=answer)
                 r[field] = answer + bad if field == "answer" else json.dumps([bad])
                 with self.subTest(field=field, url=bad), self.assertRaises(Abort) as denied:
                     prepare([r])

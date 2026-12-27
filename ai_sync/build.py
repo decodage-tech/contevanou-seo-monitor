@@ -162,25 +162,13 @@ def obsolete_identity(value):
 def question_key(title):
     return re.sub(r"[\s?。!]+","",unicodedata.normalize("NFKC",title).casefold())
 
-# The store's "OUR BRANDS" destination is the watch directory. Only repair
-# a complete URL line or reference in the matching published FAQ. Do not
-# admit /collections to storefront(), or bypass scrub() or safe_url().
-WATCH_DIRECTORY_FAQS = {
-    "コントワーヌでG-SHOCKを購入・試着できますか？":
-        ("https://www.contevanou.com", "コントワーヌでは現在、G-SHOCKの取り扱いはございません。"),
-    "Does CONTÉVANOU carry G-SHOCK watches in Tokyo?":
-        ("https://en.contevanou.com", "No. CONTÉVANOU does not currently carry G-SHOCK watches."),
-}
-
-def watch_directory_links(title, answer, refs):
-    rule = WATCH_DIRECTORY_FAQS.get(title)
-    if not rule or not answer.startswith(rule[1]):
-        return answer, refs
-    base = rule[0]
-    old, new = base + "/collections", base + "/pages/watch-collection"
-    lines = answer.replace("\r\n", "\n").split("\n")
-    return ("\n".join(new if line == old else line for line in lines),
-            [new if url == old else url for url in refs])
+# Keep the retired questions and their references out of every generated
+# document, including when a delayed snapshot still marks them published.
+RETIRED_QUESTIONS = frozenset((
+    "コントワーヌでG-SHOCKを購入・試着できますか？",
+    "Does CONTÉVANOU carry G-SHOCK watches in Tokyo?",
+))
+RETIRED_BRAND = re.compile(r"(?<![a-z0-9])g[ ‐‑–—-]?shock(?![a-z0-9])|ジーショック", re.I)
 
 # Only the legacy dispatch FAQ had this superseded opening. Retain the
 # merchant's timing, caveats and links. Stop substituting as soon as the
@@ -198,10 +186,11 @@ def prepare(rows):
         check(row.get("source") in (None,"manual") and row.get("title") and row.get("answer"),"incomplete FAQ")
         title=scrub(row["title"])
         check("\n" not in title and len(title)<350 and not URL.search(title),"bad title")
+        if title in RETIRED_QUESTIONS:
+            continue
         refs=json.loads(row["refs"])
         check(isinstance(refs,list) and all(isinstance(u,str) for u in refs),"invalid references")
-        answer,refs=watch_directory_links(title,row["answer"],refs)
-        answer=scrub(answer)
+        answer=scrub(row["answer"])
         answer=re.split(FOOTERS,answer,maxsplit=1)[0].strip()
         answer=normalize_store_identity(answer)
         check(not obsolete_identity(answer) and not obsolete_identity(title),"obsolete CONTÉVANOU identity")
@@ -764,6 +753,8 @@ def build(rows,discovery):
             index+="\n\n"+"\n\n".join(selected)
         for path,body in zip(PATHS,(guide,index,full)):
             body=published_citations(body,h,facts)
+            check(not RETIRED_BRAND.search(unicodedata.normalize("NFKC",body)),
+                  "retired brand in generated output")
             check(not obsolete_identity(body),"obsolete CONTÉVANOU founding-year statement in generated output")
             check(not re.search(r"オンライン(?:注文の)?配送(?:先)?は日本国内のみ|"
                                 r"online (?:orders (?:are delivered|ship) only to addresses in Japan|"
