@@ -1,7 +1,8 @@
 import { diagnoseWithGemini, nextPacificMidnight } from "./gemini-provider.mjs";
 import { loadPublicProductEvidence, StorefrontEvidenceError } from "./gemini-evidence.mjs";
 import {
-  readPublicSnapshot, readQueueBody, SNAPSHOT_REQUIRED, snapshotWrites, validateSnapshotBatch,
+  pendingSnapshotRenewals, readPublicSnapshot, readQueueBody, SNAPSHOT_REQUIRED,
+  snapshotWrites, validateSnapshotBatch,
 } from "./gemini-snapshot.mjs";
 
 const ROUTE = "/__seo/gemini";
@@ -20,7 +21,8 @@ const HEADERS = {
 const PROVIDER_REASONS = new Set([
   "free_tier_verification_required", "free_tier_unavailable", "gemini_key_missing",
   "unexpected_provider_service_tier", "missing_public_product_page", "invalid_product_handle",
-  "invalid_diagnosis_schema_or_sources", "incomplete_or_blocked_diagnosis", "invalid_diagnosis_json",
+  "invalid_diagnosis_schema_or_sources", "invalid_diagnosis_sections",
+    "invalid_diagnosis_citations", "invalid_diagnosis_language", "incomplete_or_blocked_diagnosis", "invalid_diagnosis_json",
 ]);
 
 function response(value, status = 200) {
@@ -57,19 +59,19 @@ function configured(env) {
 
 async function enqueue(request, db, now, requireSnapshot) {
   const input = await readQueueBody(request);
-  const { batch, handles, priority = 50, capturedAt, evidence } = input ?? {};
+  const { batch, handles, priority = 50, capturedAt, evidence, refreshOnly = false } = input ?? {};
   const valid = validBatch(batch) && Array.isArray(handles) &&
     handles.length > 0 && handles.length <= 20 && handles.every(validHandle) &&
-    Number.isInteger(priority) && priority >= 0 && priority <= 100;
+    Number.isInteger(priority) && priority >= 0 && priority <= 100 && typeof refreshOnly === "boolean";
   if (!valid) return response({ error: "invalid_request" }, 400);
 
   const unique = [...new Set(handles)];
   const snapshot = evidence === undefined ? null : validateSnapshotBatch(evidence, capturedAt, unique, now);
-  if ((evidence !== undefined || capturedAt !== undefined || requireSnapshot) && !snapshot) {
+  if ((evidence !== undefined || capturedAt !== undefined || requireSnapshot || refreshOnly) && !snapshot) {
     return response({ error: "invalid_evidence" }, 400);
   }
 
-  const jobs = unique.map(handle => db.prepare(`
+  const jobs = refreshOnly ? [] : unique.map(handle => db.prepare(`
     INSERT OR IGNORE INTO gemini_seo_jobs
       (batch, handle, state, priority, created_ms, updated_ms, available_ms)
     SELECT ?, ?, 'pending', ?, ?, ?, ?
@@ -109,10 +111,16 @@ export async function geminiSeoRequest(request, env) {
   if (!env.SHOPIFY_EVENTS_DB) return response({ error: "not_configured" }, 503);
   const db = env.SHOPIFY_EVENTS_DB;
   const url = new URL(request.url);
+  const verifySnapshot = env.GEMINI_SEO_SOURCE === "verified-d1";
   try {
     if (request.method === "GET" && url.pathname === ROUTE) return await status(db, url);
+    if (request.method === "GET" && url.pathname === ROUTE + "/refresh") {
+      if (!verifySnapshot) return new Response("Not found", { status: 404 });
+      const candidates = await pendingSnapshotRenewals(db, Date.now());
+      return response({ jobs: candidates.filter(job => validBatch(job.batch) && validHandle(job.handle)) });
+    }
     if (request.method === "POST" && url.pathname === ROUTE + "/queue") {
-      return await enqueue(request, db, Date.now(), env.GEMINI_SEO_SOURCE === "verified-d1");
+      return await enqueue(request, db, Date.now(), verifySnapshot);
     }
     if (request.method === "POST" && url.pathname === ROUTE + "/run") {
       return response({ outcome: await runGeminiSeo(env) });
@@ -263,7 +271,7 @@ export function withGeminiSeo(worker) {
     ...worker,
     async fetch(request, env, ctx) {
       const path = new URL(request.url).pathname;
-      if (path === ROUTE || path === ROUTE + "/queue" || path === ROUTE + "/run") {
+      if (path === ROUTE || path === ROUTE + "/queue" || path === ROUTE + "/run" || path === ROUTE + "/refresh") {
         return geminiSeoRequest(request, env);
       }
       return worker.fetch(request, env, ctx);

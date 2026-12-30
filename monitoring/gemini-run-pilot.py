@@ -26,7 +26,8 @@ JOB_REASONS = {
     "gemini_unavailable", "gemini_configuration", "diagnosis_needs_review",
     "free_tier_verification_required", "free_tier_unavailable", "gemini_key_missing",
     "unexpected_provider_service_tier", "missing_public_product_page", "invalid_product_handle",
-    "invalid_diagnosis_schema_or_sources", "incomplete_or_blocked_diagnosis",
+    "invalid_diagnosis_schema_or_sources", "invalid_diagnosis_sections",
+    "invalid_diagnosis_citations", "invalid_diagnosis_language", "incomplete_or_blocked_diagnosis",
     "invalid_diagnosis_json", "verified_public_evidence_required",
 }
 STOREFRONT_JOB_REASONS = {f"storefront_{locale}_{failure}" for locale in ("ja", "en") for failure in (

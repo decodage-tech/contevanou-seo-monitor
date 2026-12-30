@@ -18,6 +18,10 @@ on:
         description: Run the ten pre-seeded Gemini pilot diagnostics
         type: boolean
         default: false
+      gemini_verified_d1:
+        description: Use the ten independently verified observations already in D1
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -44,8 +48,10 @@ jobs:
         with:
           persist-credentials: false
       - name: Prepare the public-evidence parser
+        if: inputs.gemini_verified_d1 != true
         run: npm install --prefix "$RUNNER_TEMP/gemini-evidence-runtime" --no-audit --no-fund --no-save miniflare@4.20250617.5
       - name: Verify and upload all ten public product pairs
+        if: inputs.gemini_verified_d1 != true
         env:
           CONTEVANOU_GEMINI_MINIFLARE: ${{ runner.temp }}/gemini-evidence-runtime
           GEMINI_SEO_ADMIN_TOKEN: ${{ secrets.CONTEVANOU_GEMINI_SEO_ADMIN_TOKEN }}

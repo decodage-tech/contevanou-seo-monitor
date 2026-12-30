@@ -95,7 +95,12 @@ function fixture(t, initialTime = startTime) {
     assert.equal(result.status, 200);
     return result.json();
   }
-  return { db, env, loadEvidence, diagnose, run, enqueue, status, setTime: value => { now = value; } };
+  function refresh(token = testToken) {
+    return geminiSeoRequest(new Request(`${route}/refresh`, {
+      headers: { authorization: `Bearer ${token}` },
+    }), env);
+  }
+  return { db, env, loadEvidence, diagnose, run, enqueue, status, refresh, setTime: value => { now = value; } };
 }
 
 test("admin authorization protects the queue and valid requests are idempotent per batch", async t => {
@@ -192,6 +197,54 @@ test("expired evidence makes no API request and refresh of the canonical pair re
   assert.equal(await fx.run(), "review");
   assert.equal(fx.diagnose.mock.calls[0].arguments[0].evidence.en.title, product.en.title);
   assert.equal((await fx.status("earlier")).jobs[0].state, "review");
+});
+
+test("renewal selects bounded, distinct pending pairs and updates original jobs without inserting", async t => {
+  const fx = fixture(t);
+  const handles = Array.from({ length: 12 }, (_, index) => "watch-" + String(index).padStart(2, "0"));
+  const oldEvidence = { capturedAt: new Date(startTime).toISOString(), evidence: handles.map(knownProduct) };
+  assert.equal((await fx.refresh()).status, 404);
+  fx.env.GEMINI_SEO_SOURCE = "verified-d1";
+  assert.equal((await fx.refresh("unauthorized")).status, 404);
+  assert.equal((await fx.enqueue("older", handles, 10, oldEvidence)).status, 202);
+  const first = handles[0];
+  const duplicate = { ...oldEvidence, evidence: [knownProduct(first)] };
+  assert.equal((await fx.enqueue("priority", [first], 1, duplicate)).status, 202);
+  assert.deepEqual(await (await fx.refresh()).json(), { jobs: [] });
+  const resume = startTime + 31 * 3_600_000;
+  const providerLimit = Object.assign(new Error("429"), { kind: "quota", retryAt: resume });
+  assert.equal(await fx.run({ diagnose: async () => { throw providerLimit; } }), "pending");
+
+  const future = startTime + 30 * 3_600_000;
+  fx.setTime(future - 1);
+  assert.deepEqual(await (await fx.refresh()).json(), { jobs: [] });
+  fx.setTime(future);
+  const renew = await fx.refresh();
+  assert.equal(renew.status, 200);
+  assert.equal(renew.headers.get("cache-control"), "no-store");
+  assert.deepEqual((await renew.json()).jobs, [
+    { batch: "priority", handle: first },
+    ...handles.slice(1, 10).map(handle => ({ batch: "older", handle })),
+  ]);
+
+  const renewed = { capturedAt: new Date(future).toISOString(), evidence: [knownProduct(first)], refreshOnly: true };
+  const missing = await fx.enqueue("missing", [first], 1, renewed);
+  assert.equal(missing.status, 409);
+  assert.deepEqual(await missing.json(), { batch: "missing", queued: [], inserted: 0, deferred: [first] });
+  assert.equal((await fx.status("missing")).jobs.length, 0);
+  const existing = await fx.enqueue("priority", [first], 1, renewed);
+  assert.equal(existing.status, 202);
+  assert.equal((await existing.json()).inserted, 0);
+  assert.ok(!(await (await fx.refresh()).json()).jobs.some(job => job.handle === first));
+  const paused = await fx.status("priority");
+  assert.equal(paused.gate.blocked_until_ms, resume);
+  assert.equal(paused.jobs[0].available_ms, resume);
+  assert.equal(paused.jobs[0].attempts, 1);
+  assert.equal(await fx.run(), "idle");
+  fx.setTime(resume);
+  assert.equal(await fx.run(), "review");
+  assert.equal((await fx.status("priority")).jobs[0].attempts, 2);
+  assert.equal((await fx.status("older")).jobs.length, handles.length);
 });
 
 test("provider output persists only a known reason, never untrusted error text", async t => {

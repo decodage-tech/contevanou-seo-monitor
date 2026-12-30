@@ -47,6 +47,7 @@ const FACT_KEYS = ["brand", "sku", "mpn", "price", "currency", "availability", "
 const IMAGE_KEYS = ["id", "alt", "altLength", "altLanguage"];
 const LINK_KEYS = ["url", "kind", "linked"];
 const FRESH_FOR_MS = 36 * 3_600_000;
+const RENEW_AFTER_MS = 30 * 3_600_000;
 const CLOCK_TOLERANCE_MS = 60_000;
 const READ_LIMIT = 128 * 1024;
 export const SNAPSHOT_REQUIRED = "verified_public_evidence_required";
@@ -192,4 +193,23 @@ export async function readPublicSnapshot(db, job, now) {
   } catch {
     return null;
   }
+}
+
+export async function pendingSnapshotRenewals(db, now) {
+  const rows = await db.prepare(`
+    WITH candidates AS (
+      SELECT batch, handle, priority, available_ms, created_ms,
+        ROW_NUMBER() OVER (
+          PARTITION BY handle ORDER BY priority, available_ms, created_ms, batch
+        ) AS job_rank
+      FROM gemini_seo_jobs AS job
+      WHERE state = 'pending' AND NOT EXISTS (
+        SELECT 1 FROM gemini_seo_public_evidence AS source
+        WHERE source.handle = job.handle AND captured_ms BETWEEN ? AND ?
+      )
+    )
+    SELECT batch, handle FROM candidates WHERE job_rank = 1
+    ORDER BY priority, available_ms, created_ms, batch, handle LIMIT 10
+  `).bind(now - RENEW_AFTER_MS + 1, now + CLOCK_TOLERANCE_MS).all();
+  return rows.results;
 }

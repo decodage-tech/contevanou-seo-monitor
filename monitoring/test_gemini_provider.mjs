@@ -52,6 +52,15 @@ test("requests only standard Gemini with sanitized evidence and returns source-b
       assert.equal(body.tools, undefined);
       assert.equal(body.cachedContent, undefined);
       assert.equal(body.generationConfig.responseMimeType, "application/json");
+      const schema = body.generationConfig.responseJsonSchema;
+      const sections = schema.properties.sections.properties;
+      assert.deepEqual(schema.required, ["sections"]);
+      assert.deepEqual(sections.links.properties.sourceIds.items.enum,
+        ["ja-page", "en-page", "ja-link-1", "en-link-1"]);
+      assert.deepEqual(sections.alt.properties.sourceIds.items.enum,
+        ["ja-page", "en-page", "ja-image-1", "ja-image-2", "en-image-1", "en-image-2"]);
+      assert.deepEqual(schema.properties.altDrafts.items.properties.imageId.enum, ["ja-image-1", "en-image-1"]);
+      assert.deepEqual(schema.properties.linkDrafts.items.properties.targetId.enum, ["ja-link-1", "en-link-1"]);
       return ok();
     } });
   assert.equal(result.reviewStatus, "draft");
@@ -67,16 +76,66 @@ test("requests only standard Gemini with sanitized evidence and returns source-b
 
 test("rejects invalid evidence, made-up sources and truncated or unsourced drafts", async () => {
   await assert.rejects(invoke(ok(), { ...evidence, en: null }), { kind: "invalid_evidence" });
-  const wrongLink = exampleDiagnosis();
-  wrongLink.linkDrafts[0].targetId = "ja-link-2";
-  await assert.rejects(invoke(ok(wrongLink)), { kind: "invalid_output" });
-  const wrongAlt = exampleDiagnosis();
-  wrongAlt.altDrafts[0].imageId = "en-image-2";
-  await assert.rejects(invoke(ok(wrongAlt)), { kind: "invalid_output" });
   const wrongCitation = exampleDiagnosis();
-  wrongCitation.sections.geo.sourceIds = ["unknown"];
-  await assert.rejects(invoke(ok(wrongCitation)), { kind: "invalid_output" });
-  await assert.rejects(invoke(ok(exampleDiagnosis(), "MAX_TOKENS")), { kind: "invalid_output" });
+  wrongCitation.sections.geo.sourceIds = ["en-page", "unknown", "en-page"];
+  await assert.rejects(invoke(ok(wrongCitation)), { kind: "invalid_output", reason: "invalid_diagnosis_citations" });
+  wrongCitation.sections.geo.sourceIds = [];
+  await assert.rejects(invoke(ok(wrongCitation)), { kind: "invalid_output", reason: "invalid_diagnosis_citations" });
+  const missingSection = exampleDiagnosis();
+  delete missingSection.sections.links;
+  await assert.rejects(invoke(ok(missingSection)), { kind: "invalid_output", reason: "invalid_diagnosis_sections" });
+  const nonBilingual = exampleDiagnosis();
+  nonBilingual.sections.geo.finding.ja = "Watch title";
+  await assert.rejects(invoke(ok(nonBilingual)), { kind: "invalid_output", reason: "invalid_diagnosis_language" });
+  await assert.rejects(invoke(ok(exampleDiagnosis(), "MAX_TOKENS")),
+    { kind: "invalid_output", reason: "incomplete_or_blocked_diagnosis" });
+});
+
+test("keeps grounded sections and candidates when optional drafts contain bad or repeated IDs", async () => {
+  const generated = exampleDiagnosis();
+  generated.sections.seo.sourceIds = ["ja-page", "en-page", "ja-page"];
+  generated.altDrafts.push(
+    { imageId: "en-image-2", alt: "Unsupported dial details." },
+    { imageId: "invented-image", alt: "Unsupported dial color." },
+    { imageId: "en-image-1", alt: "Front view dial photograph." },
+  );
+  generated.linkDrafts.push(
+    { targetId: "invented-link", anchor: "Unpublished destination" },
+    { targetId: "en-link-1", anchor: "https://invented.example" },
+    { targetId: "ja-link-1", anchor: "アクセス案内" },
+  );
+  const { result } = await invoke(ok(generated));
+  assert.equal(Object.keys(result.sections).length, 8);
+  assert.deepEqual(result.sections.seo.sourceIds, ["ja-page", "en-page"]);
+  assert.deepEqual(result.altDrafts.map(draft => draft.imageId), ["en-image-1"]);
+  assert.deepEqual(result.linkDrafts.map(draft => draft.targetId), ["ja-link-1"]);
+  assert.deepEqual(result.reviewWarnings, [
+    { kind: "invalid_alt_draft", reason: "missing_visual_evidence", imageId: "en-image-2" },
+    { kind: "invalid_alt_draft", reason: "unknown_image" },
+    { kind: "invalid_alt_draft", reason: "duplicate_image", imageId: "en-image-1" },
+    { kind: "invalid_link_draft", reason: "unknown_link" },
+    { kind: "invalid_link_draft", reason: "invalid_text", targetId: "en-link-1" },
+    { kind: "invalid_link_draft", reason: "duplicate_link", targetId: "ja-link-1" },
+  ]);
+  assert.doesNotMatch(JSON.stringify(result), /invented|Unpublished destination/);
+});
+
+test("supports evidence without any eligible optional candidates", async () => {
+  const sparse = structuredClone(evidence);
+  for (const locale of ["ja", "en"]) {
+    sparse[locale].links = [];
+    sparse[locale].images = [];
+  }
+  const { sections } = exampleDiagnosis();
+  const { result } = await diagnoseWithGemini({ apiKey: "placeholder-key", evidence: sparse,
+    fetchImpl: async (_url, request) => {
+      const schema = JSON.parse(request.body).generationConfig.responseJsonSchema;
+      assert.deepEqual(Object.keys(schema.properties), ["sections"]);
+      return ok({ sections, linkDrafts: { malformed: true } });
+    } });
+  assert.deepEqual(result.altDrafts, []);
+  assert.deepEqual(result.linkDrafts, []);
+  assert.deepEqual(result.reviewWarnings, [{ kind: "invalid_link_draft", reason: "invalid_collection" }]);
 });
 
 test("holds the 7776-STC-65501 silver ALT conflict without inventing a locale difference", async () => {
