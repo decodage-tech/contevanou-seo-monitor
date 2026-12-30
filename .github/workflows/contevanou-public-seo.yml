@@ -8,6 +8,7 @@ on:
       - monitoring/public_seo.py
   schedule:
     - cron: '23 17 * * *'
+    - cron: '4,19,34,49 * * * *'
   workflow_dispatch:
     inputs:
       full:
@@ -28,7 +29,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: contevanou-public-seo
+  group: ${{ github.event.schedule == '4,19,34,49 * * * *' && 'contevanou-gemini-diagnosis' || 'contevanou-public-seo' }}
   cancel-in-progress: false
 
 env:
@@ -37,6 +38,23 @@ env:
   PYTHONUNBUFFERED: '1'
 
 jobs:
+  gemini_diagnosis:
+    if: >-
+      github.repository == 'decodage-tech/contevanou-seo-monitor' &&
+      github.ref == 'refs/heads/main' && github.event_name == 'schedule' &&
+      github.event.schedule == '4,19,34,49 * * * *' && github.run_attempt == '1' &&
+      vars.CONTEVANOU_GEMINI_SEO_ENABLED == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Process up to one queued bilingual diagnosis
+        env:
+          GEMINI_SEO_ADMIN_TOKEN: ${{ secrets.CONTEVANOU_GEMINI_SEO_ADMIN_TOKEN }}
+        run: python3 -u monitoring/gemini-run-pilot.py --once
+
   gemini_pilot:
     if: >-
       github.repository == 'decodage-tech/contevanou-seo-monitor' &&
@@ -66,6 +84,7 @@ jobs:
   sitemaps:
     if: >-
       github.repository == 'decodage-tech/contevanou-seo-monitor' &&
+      (github.event_name != 'schedule' || github.event.schedule == '23 17 * * *') &&
       (github.event_name != 'workflow_dispatch' || inputs.gemini_pilot != true)
     runs-on: ubuntu-24.04
     timeout-minutes: 8
