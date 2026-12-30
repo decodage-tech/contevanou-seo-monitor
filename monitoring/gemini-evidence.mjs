@@ -114,7 +114,7 @@ async function storefrontFetch(url, fetchImpl, method = 'GET') {
     method,
     redirect: 'manual',
     credentials: 'omit',
-    headers: { Accept: 'text/html' },
+    headers: { Accept: 'text/html', 'User-Agent': 'Contevanou-SEOMonitor/1.0 (+https://www.contevanou.com/)' },
     signal: AbortSignal.timeout(12_000),
   });
 }

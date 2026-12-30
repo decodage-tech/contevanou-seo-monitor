@@ -43,6 +43,13 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
+      - name: Prepare the public-evidence parser
+        run: npm install --prefix "$RUNNER_TEMP/gemini-evidence-runtime" --no-audit --no-fund --no-save miniflare@4.20250617.5
+      - name: Verify and upload all ten public product pairs
+        env:
+          CONTEVANOU_GEMINI_MINIFLARE: ${{ runner.temp }}/gemini-evidence-runtime
+          GEMINI_SEO_ADMIN_TOKEN: ${{ secrets.CONTEVANOU_GEMINI_SEO_ADMIN_TOKEN }}
+        run: python3 -u monitoring/gemini_queue.py --pilot
       - name: Run the pre-seeded pilot and report aggregate status
         env:
           GEMINI_SEO_ADMIN_TOKEN: ${{ secrets.CONTEVANOU_GEMINI_SEO_ADMIN_TOKEN }}
@@ -75,12 +82,22 @@ jobs:
           PYTHONPATH: ${{ runner.temp }}/seo-deps:${{ github.workspace }}/monitor-runtime/oci
         run: python3 monitoring/public_seo.py discover
 
-      - name: Queue bilingual merchandise diagnoses
+      - name: Prepare the public-evidence parser
+        id: gemini_runtime
         if: vars.CONTEVANOU_GEMINI_SEO_ENABLED == 'true' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main'
+        continue-on-error: true
+        run: |
+          runtime="$RUNNER_TEMP/gemini-evidence-runtime"
+          npm install --prefix "$runtime" --no-audit --no-fund --no-save miniflare@4.20250617.5
+          printf 'directory=%s\n' "$runtime" >> "$GITHUB_OUTPUT"
+
+      - name: Queue verified bilingual merchandise diagnoses
+        if: steps.gemini_runtime.outcome == 'success'
         continue-on-error: true
         env:
           PYTHONPATH: ${{ runner.temp }}/seo-deps:${{ github.workspace }}/monitor-runtime/oci
           CONTEVANOU_INVENTORY: ${{ steps.inventory.outputs.inventory }}
+          CONTEVANOU_GEMINI_MINIFLARE: ${{ steps.gemini_runtime.outputs.directory }}
           GEMINI_SEO_ADMIN_TOKEN: ${{ secrets.CONTEVANOU_GEMINI_SEO_ADMIN_TOKEN }}
         run: python3 -u monitoring/gemini_queue.py
 

@@ -1,5 +1,8 @@
 import { diagnoseWithGemini, nextPacificMidnight } from "./gemini-provider.mjs";
 import { loadPublicProductEvidence, StorefrontEvidenceError } from "./gemini-evidence.mjs";
+import {
+  readPublicSnapshot, readQueueBody, SNAPSHOT_REQUIRED, snapshotWrites, validateSnapshotBatch,
+} from "./gemini-snapshot.mjs";
 
 const ROUTE = "/__seo/gemini";
 const LEASE_MS = 180_000;
@@ -14,6 +17,11 @@ const HEADERS = {
   "cache-control": "no-store",
   "x-robots-tag": "noindex, nofollow",
 };
+const PROVIDER_REASONS = new Set([
+  "free_tier_verification_required", "free_tier_unavailable", "gemini_key_missing",
+  "unexpected_provider_service_tier", "missing_public_product_page", "invalid_product_handle",
+  "invalid_diagnosis_schema_or_sources", "incomplete_or_blocked_diagnosis", "invalid_diagnosis_json",
+]);
 
 function response(value, status = 200) {
   return new Response(JSON.stringify(value), { status, headers: HEADERS });
@@ -47,37 +55,36 @@ function configured(env) {
     Number.isInteger(cap) && cap > 0 && cap <= MAX_DAILY_CALLS;
 }
 
-async function enqueue(request, db, now) {
-  const body = await request.text();
-  if (new TextEncoder().encode(body).length > 4096) return response({ error: "invalid_request" }, 400);
-  let input;
-  try {
-    input = JSON.parse(body);
-  } catch {
-    return response({ error: "invalid_request" }, 400);
-  }
-  const { batch, handles, priority = 50 } = input ?? {};
+async function enqueue(request, db, now, requireSnapshot) {
+  const input = await readQueueBody(request);
+  const { batch, handles, priority = 50, capturedAt, evidence } = input ?? {};
   const valid = validBatch(batch) && Array.isArray(handles) &&
     handles.length > 0 && handles.length <= 20 && handles.every(validHandle) &&
     Number.isInteger(priority) && priority >= 0 && priority <= 100;
   if (!valid) return response({ error: "invalid_request" }, 400);
 
-  const jobs = [...new Set(handles)].map(handle => db.prepare(`
+  const unique = [...new Set(handles)];
+  const snapshot = evidence === undefined ? null : validateSnapshotBatch(evidence, capturedAt, unique, now);
+  if ((evidence !== undefined || capturedAt !== undefined || requireSnapshot) && !snapshot) {
+    return response({ error: "invalid_evidence" }, 400);
+  }
+
+  const jobs = unique.map(handle => db.prepare(`
     INSERT OR IGNORE INTO gemini_seo_jobs
       (batch, handle, state, priority, created_ms, updated_ms, available_ms)
     SELECT ?, ?, 'pending', ?, ?, ?, ?
     WHERE (SELECT count(*) FROM gemini_seo_jobs WHERE state IN ('pending','running')) < ?
   `).bind(batch, handle, priority, now, now, now, MAX_QUEUE_SIZE));
-  const results = await db.batch(jobs);
+  const results = await db.batch([...jobs, ...snapshotWrites(db, batch, unique, snapshot, now)]);
   const persisted = await db.prepare("SELECT handle FROM gemini_seo_jobs WHERE batch = ?").bind(batch).all();
   const found = new Set(persisted.results.map(row => row.handle));
-  const queued = [...new Set(handles)].filter(handle => found.has(handle));
+  const queued = unique.filter(handle => found.has(handle));
   return response({
     batch,
     queued,
-    inserted: results.reduce((total, item) => total + item.meta.changes, 0),
-    deferred: [...new Set(handles)].filter(handle => !found.has(handle)),
-  }, queued.length === new Set(handles).size ? 202 : 409);
+    inserted: results.slice(0, jobs.length).reduce((total, item) => total + item.meta.changes, 0),
+    deferred: unique.filter(handle => !found.has(handle)),
+  }, queued.length === unique.length ? 202 : 409);
 }
 
 async function status(db, url) {
@@ -105,7 +112,7 @@ export async function geminiSeoRequest(request, env) {
   try {
     if (request.method === "GET" && url.pathname === ROUTE) return await status(db, url);
     if (request.method === "POST" && url.pathname === ROUTE + "/queue") {
-      return await enqueue(request, db, Date.now());
+      return await enqueue(request, db, Date.now(), env.GEMINI_SEO_SOURCE === "verified-d1");
     }
     if (request.method === "POST" && url.pathname === ROUTE + "/run") {
       return response({ outcome: await runGeminiSeo(env) });
@@ -167,16 +174,25 @@ export async function runGeminiSeo(env, {
     const job = await claim(db, started, lease, leaseUntil);
     if (!job) return "idle";
     let evidence;
-    try {
-      evidence = await loadEvidence(job.handle);
-    } catch (error) {
-      const retry = error.kind === "transient" || error.kind === "network";
-      const current = now();
-      const reason = error instanceof StorefrontEvidenceError ? error.reason :
-        retry ? "storefront_unavailable" : "public_source_ineligible";
-      await updateJob(db, job, lease, current, retry ? "pending" : "held",
-        retry ? current + 900_000 : current, reason);
-      return retry ? "pending" : "held";
+    if (env.GEMINI_SEO_SOURCE === "verified-d1") {
+      evidence = await readPublicSnapshot(db, job, now());
+      if (!evidence) {
+        const current = now();
+        await updateJob(db, job, lease, current, "pending", current + 3_600_000, SNAPSHOT_REQUIRED);
+        return "pending";
+      }
+    } else {
+      try {
+        evidence = await loadEvidence(job.handle);
+      } catch (error) {
+        const retry = error.kind === "transient" || error.kind === "network";
+        const current = now();
+        const reason = error instanceof StorefrontEvidenceError ? error.reason :
+          retry ? "storefront_unavailable" : "public_source_ineligible";
+        await updateJob(db, job, lease, current, retry ? "pending" : "held",
+          retry ? current + 900_000 : current, reason);
+        return retry ? "pending" : "held";
+      }
     }
 
     const current = now();
@@ -212,13 +228,17 @@ export async function runGeminiSeo(env, {
         await updateJob(db, job, lease, failedAt, "pending", resume, quota ? "gemini_quota" : "gemini_unavailable");
         return "pending";
       }
+      const safeReason = PROVIDER_REASONS.has(error.reason) ||
+        (typeof error.reason === "string" && /^provider_http_[1-5][0-9]{2}$/.test(error.reason))
+        ? error.reason : null;
       if (error.kind === "fatal") {
-        await db.prepare("UPDATE gemini_seo_gate SET halted = 'gemini_configuration' WHERE id = 1 AND lease = ?")
-          .bind(lease).run();
-        await updateJob(db, job, lease, failedAt, "pending", failedAt, "gemini_configuration");
+        const reason = safeReason ?? "gemini_configuration";
+        await db.prepare("UPDATE gemini_seo_gate SET halted = ? WHERE id = 1 AND lease = ?")
+          .bind(reason, lease).run();
+        await updateJob(db, job, lease, failedAt, "pending", failedAt, reason);
         return "halted";
       }
-      await updateJob(db, job, lease, failedAt, "held", failedAt, "diagnosis_needs_review");
+      await updateJob(db, job, lease, failedAt, "held", failedAt, safeReason ?? "diagnosis_needs_review");
       return "held";
     }
 

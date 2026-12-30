@@ -24,6 +24,10 @@ STATES = ("pending", "running", "review", "held")
 JOB_REASONS = {
     "storefront_unavailable", "public_source_ineligible", "gemini_quota",
     "gemini_unavailable", "gemini_configuration", "diagnosis_needs_review",
+    "free_tier_verification_required", "free_tier_unavailable", "gemini_key_missing",
+    "unexpected_provider_service_tier", "missing_public_product_page", "invalid_product_handle",
+    "invalid_diagnosis_schema_or_sources", "incomplete_or_blocked_diagnosis",
+    "invalid_diagnosis_json", "verified_public_evidence_required",
 }
 STOREFRONT_JOB_REASONS = {f"storefront_{locale}_{failure}" for locale in ("ja", "en") for failure in (
     "network", "http_rate_limited", "http_unavailable", "http_challenge", "http_denied", "http_not_found",
@@ -50,6 +54,7 @@ def checked_request(opener, token, operation):
     request = Request(url, method=method, data=b"" if method == "POST" else None, headers={
         "Accept": "application/json",
         "Authorization": f"Bearer {token}",
+        "User-Agent": "Contevanou-SEOMonitor/1.0 (+https://www.contevanou.com/)",
     })
     try:
         with opener.open(request, timeout=timeout) as response:
@@ -104,7 +109,9 @@ def summarize_status(document, expected_handles):
         counts[state] += 1
         reason = job.get("reason")
         if reason is not None:
-            reason = reason if isinstance(reason, str) and reason in JOB_REASONS else "unrecognized_job_reason"
+            reason = reason if isinstance(reason, str) and (
+                reason in JOB_REASONS or re.fullmatch(r"provider_http_[1-5][0-9]{2}", reason)
+            ) else "unrecognized_job_reason"
         if state == "held":
             reason = reason or "hold_reason_unavailable"
             holds[handle] = reason

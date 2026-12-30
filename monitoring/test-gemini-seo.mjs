@@ -7,6 +7,7 @@ import { diagnoseWithGemini, nextPacificMidnight } from "./gemini-provider.mjs";
 import { geminiSeoRequest, runGeminiSeo, withGeminiSeo } from "./gemini-seo.mjs";
 
 const migration = readFileSync(new URL("gemini-seo.sql", import.meta.url), "utf8");
+const snapshotMigration = readFileSync(new URL("gemini-seo-snapshot.sql", import.meta.url), "utf8");
 const route = "https://worker.example/__seo/gemini";
 const testToken = "test-only-gemini-admin-token-000000";
 const startTime = Date.parse("2026-12-30T00:00:00Z");
@@ -46,6 +47,7 @@ function fixture(t, initialTime = startTime) {
   const sqlite = new DatabaseSync(":memory:");
   t.after(() => sqlite.close());
   sqlite.exec(migration);
+  sqlite.exec(snapshotMigration);
   const db = {
     prepare: t.mock.fn(sql => new D1Statement(sqlite.prepare(sql))),
     async batch(statements) {
@@ -79,11 +81,11 @@ function fixture(t, initialTime = startTime) {
   function run(overrides = {}) {
     return runGeminiSeo(env, { loadEvidence, diagnose, ...overrides });
   }
-  function enqueue(batch, handles, priority) {
+  function enqueue(batch, handles, priority, snapshot = {}) {
     return geminiSeoRequest(new Request(`${route}/queue`, {
       method: "POST",
       headers: { authorization: `Bearer ${testToken}` },
-      body: JSON.stringify({ batch, handles, priority }),
+      body: JSON.stringify({ batch, handles, priority, ...snapshot }),
     }), env);
   }
   async function status(batch) {
@@ -118,6 +120,92 @@ test("admin authorization protects the queue and valid requests are idempotent p
   assert.equal((await (await fx.enqueue("pilot", ["watch-one"])).json()).inserted, 0);
   assert.equal((await (await fx.enqueue("another", ["watch-one"])).json()).inserted, 1);
   assert.deepEqual((await fx.status("pilot")).jobs.map(job => job.state), ["pending", "pending"]);
+});
+
+function knownProduct(handle) {
+  function page(host, title) {
+    return {
+      url: `https://${host}.contevanou.com/products/${handle}`,
+      title,
+      titleLength: title.length,
+      metaDescriptionLength: 75,
+      facts: { brand: "Example Watchmakers", mpn: "TEST-1", currency: "JPY", price: 50000,
+        specs: { caseThickness: "11.8 mm", caseSize: "40 mm × 44 mm", dial: "blue / white" } },
+      images: [{ id: "image-1", alt: "front_view, blue_dial", altLength: 50, altLanguage: "en" }],
+      links: [{ url: `https://${host}.contevanou.com/pages/access`, kind: "access", linked: true }],
+    };
+  }
+  return { handle, ja: page("www", "検証用腕時計"), en: page("en", "Test watch") };
+}
+
+test("verified D1 mode requires fresh authenticated evidence and drains through Gemini only", async t => {
+  const fx = fixture(t);
+  fx.env.GEMINI_SEO_SOURCE = "verified-d1";
+  const handle = "watch-one";
+  const product = knownProduct(handle);
+  const capturedAt = new Date(startTime).toISOString();
+  const snapshot = { evidence: [product], capturedAt };
+  assert.equal((await fx.enqueue("pilot", [handle])).status, 400);
+  for (const tamper of [
+    item => { item.en.url += "?preview_theme_id=123"; },
+    item => { item.en.links[0].url = "https://www.contevanou.com/pages/access"; },
+    item => { item.ja.facts.privateMetafield = "hidden"; },
+    item => { item.ja.images[0].alt = "Name and 090-1234-5678"; },
+  ]) {
+    const item = structuredClone(product);
+    tamper(item);
+    assert.equal((await fx.enqueue("pilot", [handle], 10, { ...snapshot, evidence: [item] })).status, 400);
+  }
+  assert.equal((await fx.enqueue("pilot", [handle], 10, {
+    ...snapshot, capturedAt: new Date(startTime + 90_000).toISOString(),
+  })).status, 400);
+  assert.equal((await fx.status("pilot")).jobs.length, 0);
+  const added = await fx.enqueue("pilot", [handle], 10, snapshot);
+  assert.equal(added.status, 202);
+  assert.equal((await added.json()).inserted, 1);
+  assert.equal((await (await fx.enqueue("pilot", [handle], 10, snapshot)).json()).inserted, 0);
+  assert.equal(await fx.run(), "review");
+  assert.equal(fx.loadEvidence.mock.callCount(), 0);
+  assert.deepEqual(fx.diagnose.mock.calls[0].arguments[0].evidence, product);
+});
+
+test("expired evidence makes no API request and refresh of the canonical pair resumes the original job", async t => {
+  const fx = fixture(t);
+  fx.env.GEMINI_SEO_SOURCE = "verified-d1";
+  const handle = "watch-one";
+  const product = knownProduct(handle);
+  const first = { evidence: [product], capturedAt: new Date(startTime).toISOString() };
+  await fx.enqueue("earlier", [handle], 10, first);
+  const later = startTime + 37 * 3_600_000;
+  fx.setTime(later);
+  assert.equal(await fx.run(), "pending");
+  const earlier = await fx.status("earlier");
+  assert.equal(earlier.jobs[0].reason, "verified_public_evidence_required");
+  assert.equal(earlier.jobs[0].attempts, 0);
+  assert.equal(earlier.gate.requests, 0);
+  assert.equal(fx.diagnose.mock.callCount(), 0);
+  assert.equal(fx.loadEvidence.mock.callCount(), 0);
+
+  product.en.title = "Refreshed test watch";
+  const newest = { evidence: [product], capturedAt: new Date(later).toISOString() };
+  assert.equal((await fx.enqueue("refresh", [handle], 11, newest)).status, 202);
+  assert.equal(await fx.run(), "review");
+  assert.equal(fx.diagnose.mock.calls[0].arguments[0].evidence.en.title, product.en.title);
+  assert.equal((await fx.status("earlier")).jobs[0].state, "review");
+});
+
+test("provider output persists only a known reason, never untrusted error text", async t => {
+  const fx = fixture(t);
+  await fx.enqueue("safe", ["watch-one"]);
+  const fail = (kind, reason) => async () => { throw Object.assign(new Error("hidden"), { kind, reason }); };
+  assert.equal(await fx.run({ diagnose: fail("invalid_output", "untrusted details") }), "held");
+  assert.equal((await fx.status("safe")).jobs[0].reason, "diagnosis_needs_review");
+  fx.setTime(startTime + 12_000);
+  await fx.enqueue("config", ["watch-two"]);
+  assert.equal(await fx.run({ diagnose: fail("fatal", "provider_http_403") }), "halted");
+  const config = await fx.status("config");
+  assert.equal(config.jobs[0].reason, "provider_http_403");
+  assert.equal(config.gate.halted, "provider_http_403");
 });
 
 test("provider 429 persists a global hold and resumes the same jobs after Retry-After", async t => {
