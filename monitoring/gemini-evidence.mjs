@@ -65,8 +65,16 @@ const colors = {
 };
 const maxPageBytes = 2_000_000;
 const maxScriptChars = 256_000;
-const ineligible = () => Object.assign(new Error('Public product evidence unavailable'), { kind: 'ineligible' });
-const transient = () => Object.assign(new Error('Storefront temporarily unavailable'), { kind: 'transient' });
+export class StorefrontEvidenceError extends Error {
+  constructor(kind, reason) {
+    super(reason);
+    this.name = 'StorefrontEvidenceError';
+    this.kind = kind;
+    this.reason = reason;
+  }
+}
+const ineligible = (locale, reason) => new StorefrontEvidenceError('ineligible', `storefront_${locale}_${reason}`);
+const transient = (locale, reason) => new StorefrontEvidenceError('transient', `storefront_${locale}_${reason}`);
 const htmlType = response => /^text\/html\b/i.test(response.headers.get('content-type') || '');
 const noindex = value => /(?:^|[\s,:;])(?:noindex|none)(?=$|[\s,;])/i.test(value || '');
 const noAiInput = value => /(?:^|[,\s])ai-input\s*=\s*no(?:$|[,\s])/i.test(value || '');
@@ -111,8 +119,9 @@ async function storefrontFetch(url, fetchImpl, method = 'GET') {
   });
 }
 
-async function pageBody(response) {
-  if (Number(response.headers.get('content-length')) > maxPageBytes || !response.body) throw ineligible();
+async function pageBody(response, locale) {
+  if (!response.body) throw ineligible(locale, 'body_missing');
+  if (Number(response.headers.get('content-length')) > maxPageBytes) throw ineligible(locale, 'body_too_large');
   const reader = response.body.getReader();
   const decoder = new TextDecoder();
   let bytes = 0;
@@ -124,13 +133,13 @@ async function pageBody(response) {
       bytes += value.byteLength;
       if (bytes > maxPageBytes) {
         await reader.cancel();
-        throw ineligible();
+        throw ineligible(locale, 'body_too_large');
       }
       html += decoder.decode(value, { stream: true });
     }
   } catch (error) {
-    if (error.kind === 'ineligible') throw error;
-    throw transient();
+    if (error instanceof StorefrontEvidenceError) throw error;
+    throw transient(locale, 'body_unavailable');
   } finally {
     reader.releaseLock();
   }
@@ -295,11 +304,12 @@ function specValue(key, value) {
   return '';
 }
 
-function extractFacts(product, rows, url) {
+function extractFacts(product, rows, url, locale) {
   const brand = catalogText(product.brand?.name || product.brand, 64);
   const sku = reference(product.sku);
   const mpn = reference(product.mpn);
-  if (!brand || (!sku && !mpn)) throw ineligible();
+  if (!brand) throw ineligible(locale, 'brand_unavailable');
+  if (!sku && !mpn) throw ineligible(locale, 'reference_unavailable');
   const offers = [product.offers].flat().filter(offer => {
     if (!offer || ![offer['@type']].flat().includes('Offer')) return false;
     const target = urlFor(offer.url || url, url);
@@ -344,18 +354,31 @@ async function loadLocale(handle, locale, fetchImpl) {
   const origin = sites[locale];
   const url = `${origin}/products/${handle}`;
   let response;
-  try { response = await storefrontFetch(url, fetchImpl); } catch { throw transient(); }
-  if (response.status >= 500 || [408, 425, 429].includes(response.status)) throw transient();
-  if (response.status !== 200 || !htmlType(response) || noindex(response.headers.get('x-robots-tag')) ||
-      noAiInput(response.headers.get('content-signal'))) throw ineligible();
-  const data = await parseProduct(await pageBody(response), url);
-  if (data.canonicals.length !== 1 || data.canonicals[0] !== url || data.robots.some(noindex) ||
-      (data.language || '').toLowerCase().split('-')[0] !== locale) throw ineligible();
+  try { response = await storefrontFetch(url, fetchImpl); } catch { throw transient(locale, 'network'); }
+  if (response.status === 429) throw transient(locale, 'http_rate_limited');
+  if (response.status >= 500 || [408, 425].includes(response.status)) throw transient(locale, 'http_unavailable');
+  if (response.headers.get('cf-mitigated') === 'challenge') throw ineligible(locale, 'http_challenge');
+  if ([401, 403].includes(response.status)) throw ineligible(locale, 'http_denied');
+  if ([404, 410].includes(response.status)) throw ineligible(locale, 'http_not_found');
+  if (response.status >= 300 && response.status < 400) throw ineligible(locale, 'http_redirect');
+  if (response.status !== 200) throw ineligible(locale, 'http_status');
+  if (!htmlType(response)) throw ineligible(locale, 'content_type');
+  if (noindex(response.headers.get('x-robots-tag'))) throw ineligible(locale, 'robots_http');
+  if (noAiInput(response.headers.get('content-signal'))) throw ineligible(locale, 'ai_input_denied');
+  const html = await pageBody(response, locale);
+  let data;
+  try { data = await parseProduct(html, url); } catch { throw ineligible(locale, 'html_parser'); }
+  if (!data.canonicals.length) throw ineligible(locale, 'canonical_missing');
+  if (data.canonicals.length !== 1) throw ineligible(locale, 'canonical_multiple');
+  if (data.canonicals[0] !== url) throw ineligible(locale, 'canonical_mismatch');
+  if (data.robots.some(noindex)) throw ineligible(locale, 'robots_html');
+  if ((data.language || '').toLowerCase().split('-')[0] !== locale) throw ineligible(locale, 'language_mismatch');
+  if (!data.products.length) throw ineligible(locale, 'product_schema_missing');
   const product = data.products.find(entry => entry.url === url);
-  if (!product) throw ineligible();
+  if (!product) throw ineligible(locale, 'product_schema_mismatch');
   const title = catalogText(product.name, 180);
-  if (!title) throw ineligible();
-  const facts = extractFacts(product, data.rows, url);
+  if (!title) throw ineligible(locale, 'title_unavailable');
+  const facts = extractFacts(product, data.rows, url, locale);
   const collection = cleanLink(product.brand?.url, url);
   const candidates = { ...storeLinks };
   if (collection && /^\/collections\/[a-z0-9][a-z0-9-]*$/.test(collection.pathname)) candidates[collection.pathname] = 'brand';
@@ -373,7 +396,9 @@ async function loadLocale(handle, locale, fetchImpl) {
 }
 
 export async function loadPublicProductEvidence(handle, fetchImpl = fetch) {
-  if (typeof handle !== 'string' || !/^[a-z0-9][a-z0-9-]{0,139}$/.test(handle)) throw ineligible();
+  if (typeof handle !== 'string' || !/^[a-z0-9][a-z0-9-]{0,139}$/.test(handle)) {
+    throw new StorefrontEvidenceError('ineligible', 'storefront_invalid_handle');
+  }
   const [ja, en] = await Promise.all([loadLocale(handle, 'ja', fetchImpl), loadLocale(handle, 'en', fetchImpl)]);
   const ids = new Map();
   for (const locale of [ja, en]) {

@@ -228,7 +228,7 @@ test("ineligible public evidence is held without a Gemini call or a request rese
   const data = await fx.status("pilot");
   assert.equal(data.gate.requests, 0);
   assert.equal(data.jobs[0].state, "held");
-  assert.equal(data.jobs[0].reason, "public_source_ineligible");
+  assert.equal(data.jobs[0].reason, "storefront_ja_robots_http");
   assert.equal(data.jobs[0].attempts, 0);
 });
 

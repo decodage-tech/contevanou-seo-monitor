@@ -59,6 +59,9 @@ test("requests only standard Gemini with sanitized evidence and returns source-b
   assert.equal(result.linkDrafts[0].url, evidence.ja.links[0].url);
   assert.equal(result.altDrafts[0].sourceId, "ja-image-1");
   assert.deepEqual(result.altReviewIds, ["ja-image-2", "en-image-2"]);
+  assert.match(result.sections.inbound.draft.ja, /東京・代々木.*店舗アクセス/);
+  assert.match(result.sections.inbound.draft.en, /store access page.*Yoyogi, Tokyo/);
+  assert.ok(result.sections.inbound.sourceIds.includes("en-link-1"));
   assert.equal(usage.promptTokenCount, 500);
 });
 
@@ -74,6 +77,52 @@ test("rejects invalid evidence, made-up sources and truncated or unsourced draft
   wrongCitation.sections.geo.sourceIds = ["unknown"];
   await assert.rejects(invoke(ok(wrongCitation)), { kind: "invalid_output" });
   await assert.rejects(invoke(ok(exampleDiagnosis(), "MAX_TOKENS")), { kind: "invalid_output" });
+});
+
+test("holds the 7776-STC-65501 silver ALT conflict without inventing a locale difference", async () => {
+  const inspected = { handle: "7776-stc-65501" };
+  for (const locale of ["ja", "en"]) {
+    const page = structuredClone(evidence[locale]);
+    inspected[locale] = { ...page, url: page.url.replace("test-watch", inspected.handle),
+      title: "RAYMOND WEIL 7776-STC-65501", facts: { ...page.facts, sku: "7776-STC-65501", specs: { dial: "blue" } },
+      images: [{ id: "image-1", alt: "silver_dial, front_view", altLength: 24 }],
+    };
+  }
+  const generated = exampleDiagnosis();
+  generated.sections.alt.finding.en = "The Japanese and English ALT descriptions name different dial colors.";
+  generated.altDrafts[0].alt = "Silver dial viewed from the front.";
+  const { result } = await diagnoseWithGemini({ apiKey: "placeholder-key", evidence: inspected,
+    fetchImpl: async (_url, request) => {
+      const sent = JSON.parse(JSON.parse(request.body).contents[0].parts[0].text);
+      assert.deepEqual(sent.pages.map(page => page.facts.specs.dial), ["blue", "blue"]);
+      assert.ok(sent.pages.every(page => page.images[0].dialColorNeedsReview));
+      assert.doesNotMatch(request.body, /silver_dial/);
+      return ok(generated);
+    } });
+
+  assert.deepEqual(result.altDrafts, []);
+  assert.deepEqual(result.altReviewIds, ["ja-image-1", "en-image-1"]);
+  assert.equal(result.sections.alt.status, "evidence_gap");
+  assert.match(result.sections.alt.finding.en, /product specifications and existing image ALT/);
+  assert.deepEqual(result.reviewWarnings.map(warning => [warning.kind, warning.imageId, warning.catalogColors, warning.altColors]), [
+    ["dial_alt_color_conflict", "ja-image-1", ["blue"], ["silver"]],
+    ["dial_alt_color_conflict", "en-image-1", ["blue"], ["silver"]],
+  ]);
+});
+
+test("keeps overlapping dial-color evidence and discards machine labels in a proposed ALT", async () => {
+  const sample = structuredClone(evidence);
+  sample.ja.facts.specs = { dial: "blue_green / black" };
+  const { result: compatible } = await invoke(ok(), sample);
+  assert.equal(compatible.altDrafts.length, 1);
+  assert.deepEqual(compatible.reviewWarnings, []);
+
+  const generated = exampleDiagnosis();
+  generated.altDrafts[0].alt = "front_view, blue_dial";
+  const { result } = await invoke(ok(generated), sample);
+  assert.deepEqual(result.altDrafts, []);
+  assert.ok(result.altReviewIds.includes("en-image-1"));
+  assert.deepEqual(result.reviewWarnings, [{ kind: "machine_label_in_alt_draft", imageId: "en-image-1" }]);
 });
 
 test("holds daily quota until Pacific midnight across standard and daylight time", async () => {

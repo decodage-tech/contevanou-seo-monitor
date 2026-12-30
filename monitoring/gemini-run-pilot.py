@@ -1,0 +1,192 @@
+"""Run the ten pre-seeded Gemini pilot jobs and report aggregate D1 status."""
+
+from collections import Counter
+from http.client import HTTPException
+import json
+import os
+from pathlib import Path
+import re
+import time
+from urllib.error import HTTPError
+from urllib.request import HTTPRedirectHandler, Request, build_opener
+
+
+BATCH = "pilot-20261230"
+EXPECTED_COUNT = 10
+RUN_INTERVAL_SECONDS = 13
+MAX_RESPONSE_BYTES = 524_288
+BASE_URL = "https://contevanou-kv-d1-test.decodage.workers.dev/__seo/gemini"
+ROUTES = {
+    "status": ("GET", f"{BASE_URL}?batch={BATCH}", 15),
+    "run": ("POST", f"{BASE_URL}/run", 55),
+}
+STATES = ("pending", "running", "review", "held")
+JOB_REASONS = {
+    "storefront_unavailable", "public_source_ineligible", "gemini_quota",
+    "gemini_unavailable", "gemini_configuration", "diagnosis_needs_review",
+}
+STOREFRONT_JOB_REASONS = {f"storefront_{locale}_{failure}" for locale in ("ja", "en") for failure in (
+    "network", "http_rate_limited", "http_unavailable", "http_challenge", "http_denied", "http_not_found",
+    "http_redirect", "http_status", "content_type", "robots_http", "ai_input_denied", "body_missing",
+    "body_too_large", "body_unavailable", "html_parser", "canonical_missing", "canonical_multiple",
+    "canonical_mismatch", "robots_html", "language_mismatch", "product_schema_missing", "product_schema_mismatch",
+    "title_unavailable", "brand_unavailable", "reference_unavailable",
+)}
+JOB_REASONS.update(STOREFRONT_JOB_REASONS, {"storefront_invalid_handle"})
+RUN_OUTCOMES = {"disabled", "idle", "daily_limit", "pending", "held", "halted", "lease_expired"}
+
+
+class PilotError(Exception):
+    """Only static, safe status codes may be reported by the runner."""
+
+
+class RejectRedirects(HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+def checked_request(opener, token, operation):
+    method, url, timeout = ROUTES[operation]
+    request = Request(url, method=method, data=b"" if method == "POST" else None, headers={
+        "Accept": "application/json",
+        "Authorization": f"Bearer {token}",
+    })
+    try:
+        with opener.open(request, timeout=timeout) as response:
+            raw = response.read(MAX_RESPONSE_BYTES + 1)
+            if response.status != 200 or len(raw) > MAX_RESPONSE_BYTES:
+                raise PilotError(f"{operation}_invalid_response")
+            result = json.loads(raw)
+    except HTTPError as error:
+        raise PilotError(f"{operation}_http_{error.code}") from None
+    except (HTTPException, OSError, ValueError):
+        raise PilotError(f"{operation}_unavailable") from None
+    if not isinstance(result, dict):
+        raise PilotError(f"{operation}_invalid_response")
+    return result
+
+
+def read_handles():
+    try:
+        fixture = json.loads(Path(__file__).with_name("gemini-pilot.json").read_text(encoding="utf-8"))
+        handles = fixture["handles"]
+        handle_pattern = r"[a-z0-9]+(?:-[a-z0-9]+)*"
+        if isinstance(handles, list) and len(handles) == EXPECTED_COUNT and all(
+            isinstance(handle, str) and len(handle) <= 120 and re.fullmatch(handle_pattern, handle)
+            for handle in handles
+        ) and len(set(handles)) == EXPECTED_COUNT:
+            return frozenset(handles)
+    except (KeyError, OSError, TypeError, ValueError):
+        pass
+    raise PilotError("invalid_pilot_fixture")
+
+
+def summarize_status(document, expected_handles):
+    gate = document.get("gate")
+    jobs = document.get("jobs")
+    if document.get("batch") != BATCH or not isinstance(gate, dict) or not isinstance(jobs, list):
+        raise PilotError("status_invalid_response")
+    if not isinstance(gate.get("blocked_until_ms"), int):
+        raise PilotError("status_invalid_response")
+
+    counts = Counter()
+    reasons = Counter()
+    holds = {}
+    found = set()
+    for job in jobs:
+        if not isinstance(job, dict) or not isinstance(job.get("handle"), str):
+            raise PilotError("status_invalid_response")
+        handle = job["handle"]
+        state = job.get("state")
+        if handle not in expected_handles or handle in found or state not in STATES:
+            raise PilotError("pilot_seed_mismatch")
+        found.add(handle)
+        counts[state] += 1
+        reason = job.get("reason")
+        if reason is not None:
+            reason = reason if isinstance(reason, str) and reason in JOB_REASONS else "unrecognized_job_reason"
+        if state == "held":
+            reason = reason or "hold_reason_unavailable"
+            holds[handle] = reason
+        if reason is not None:
+            reasons[reason] += 1
+    if found != expected_handles:
+        raise PilotError("pilot_seed_mismatch")
+    return counts, reasons, holds, bool(gate.get("halted")), gate["blocked_until_ms"]
+
+
+def report(outcome, runs, counts, reasons, holds=None):
+    print(json.dumps({
+        "outcome": outcome,
+        "run_requests": runs,
+        "jobs": {state: counts[state] for state in STATES},
+        "reasons": dict(sorted(reasons.items())),
+        "held_products": holds or {},
+    }, ensure_ascii=True, sort_keys=True))
+
+
+def run_pilot(request, expected_handles, sleep=time.sleep, now=time.time):
+    counts = Counter()
+    reasons = Counter()
+    holds = {}
+    runs = 0
+    try:
+        counts, reasons, holds, halted, blocked_until = summarize_status(request("status"), expected_handles)
+        if halted:
+            raise PilotError("gate_halted")
+        if counts["running"] or sum(reasons.values()) > counts["held"]:
+            raise PilotError("existing_pilot_holds")
+        if blocked_until > now() * 1000 and counts["pending"]:
+            raise PilotError("gate_blocked")
+
+        while counts["pending"] and runs < EXPECTED_COUNT:
+            previous_review = counts["review"]
+            previous_held = counts["held"]
+            runs += 1
+            run_error = None
+            try:
+                outcome = request("run").get("outcome")
+            except PilotError as error:
+                run_error = error
+            counts, reasons, holds, halted, _ = summarize_status(request("status"), expected_handles)
+            if run_error:
+                raise run_error
+            if outcome not in ("review", "held"):
+                safe_outcome = outcome if isinstance(outcome, str) and outcome in RUN_OUTCOMES else "unexpected_outcome"
+                raise PilotError(safe_outcome)
+            if halted or counts["running"] or sum(reasons.values()) > counts["held"]:
+                raise PilotError("pilot_holds")
+            if counts["review"] != previous_review + int(outcome == "review") or (
+                counts["held"] != previous_held + int(outcome == "held")
+            ):
+                raise PilotError("pilot_did_not_advance")
+            if counts["pending"]:
+                sleep(RUN_INTERVAL_SECONDS)
+
+        if counts["held"]:
+            raise PilotError("held_products_need_review")
+        if counts["review"] != EXPECTED_COUNT:
+            raise PilotError("pilot_incomplete")
+    except PilotError as error:
+        report(str(error), runs, counts, reasons, holds)
+        return 1
+    report("review_ready", runs, counts, reasons, holds)
+    return 0
+
+
+def main():
+    token = os.environ.get("GEMINI_SEO_ADMIN_TOKEN", "")
+    if not re.fullmatch(r"[!-~]{32,256}", token):
+        report("pilot_secret_unavailable", 0, Counter(), Counter())
+        return 1
+    try:
+        handles = read_handles()
+    except PilotError as error:
+        report(str(error), 0, Counter(), Counter())
+        return 1
+    opener = build_opener(RejectRedirects)
+    return run_pilot(lambda operation: checked_request(opener, token, operation), handles)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

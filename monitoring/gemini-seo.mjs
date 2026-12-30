@@ -1,5 +1,5 @@
 import { diagnoseWithGemini, nextPacificMidnight } from "./gemini-provider.mjs";
-import { loadPublicProductEvidence } from "./gemini-evidence.mjs";
+import { loadPublicProductEvidence, StorefrontEvidenceError } from "./gemini-evidence.mjs";
 
 const ROUTE = "/__seo/gemini";
 const LEASE_MS = 180_000;
@@ -172,8 +172,10 @@ export async function runGeminiSeo(env, {
     } catch (error) {
       const retry = error.kind === "transient" || error.kind === "network";
       const current = now();
+      const reason = error instanceof StorefrontEvidenceError ? error.reason :
+        retry ? "storefront_unavailable" : "public_source_ineligible";
       await updateJob(db, job, lease, current, retry ? "pending" : "held",
-        retry ? current + 900_000 : current, retry ? "storefront_unavailable" : "public_source_ineligible");
+        retry ? current + 900_000 : current, reason);
       return retry ? "pending" : "held";
     }
 
