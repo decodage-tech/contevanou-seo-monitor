@@ -14,6 +14,8 @@ from urllib.request import HTTPRedirectHandler, Request, build_opener
 BATCH = "pilot-20261230"
 EXPECTED_COUNT = 10
 RUN_INTERVAL_SECONDS = 13
+MAX_RUN_REQUESTS = 20
+PILOT_WINDOW_SECONDS = 600
 MAX_RESPONSE_BYTES = 524_288
 BASE_URL = "https://contevanou-kv-d1-test.decodage.workers.dev/__seo/gemini"
 ROUTES = {
@@ -39,6 +41,7 @@ STOREFRONT_JOB_REASONS = {f"storefront_{locale}_{failure}" for locale in ("ja", 
 )}
 JOB_REASONS.update(STOREFRONT_JOB_REASONS, {"storefront_invalid_handle"})
 RUN_OUTCOMES = {"disabled", "idle", "daily_limit", "pending", "held", "halted", "lease_expired"}
+RETRYABLE_REASONS = {"gemini_quota", "gemini_unavailable", "storefront_unavailable"}
 
 
 class PilotError(Exception):
@@ -98,6 +101,7 @@ def summarize_status(document, expected_handles):
     counts = Counter()
     reasons = Counter()
     holds = {}
+    pending_times = []
     found = set()
     for job in jobs:
         if not isinstance(job, dict) or not isinstance(job.get("handle"), str):
@@ -113,6 +117,13 @@ def summarize_status(document, expected_handles):
             reason = reason if isinstance(reason, str) and (
                 reason in JOB_REASONS or re.fullmatch(r"provider_http_[1-5][0-9]{2}", reason)
             ) else "unrecognized_job_reason"
+        if state == "pending":
+            available = job.get("available_ms")
+            if not isinstance(available, int) or available < 0:
+                raise PilotError("status_invalid_response")
+            if reason is not None and reason not in RETRYABLE_REASONS:
+                raise PilotError("existing_pilot_holds")
+            pending_times.append(available)
         if state == "held":
             reason = reason or "hold_reason_unavailable"
             holds[handle] = reason
@@ -120,7 +131,8 @@ def summarize_status(document, expected_handles):
             reasons[reason] += 1
     if found != expected_handles:
         raise PilotError("pilot_seed_mismatch")
-    return counts, reasons, holds, bool(gate.get("halted")), gate["blocked_until_ms"]
+    retry_at = max(gate["blocked_until_ms"], min(pending_times, default=0))
+    return counts, reasons, holds, bool(gate.get("halted")), retry_at
 
 
 def report(outcome, runs, counts, reasons, holds=None):
@@ -138,16 +150,21 @@ def run_pilot(request, expected_handles, sleep=time.sleep, now=time.time):
     reasons = Counter()
     holds = {}
     runs = 0
+    deadline = now() + PILOT_WINDOW_SECONDS
     try:
-        counts, reasons, holds, halted, blocked_until = summarize_status(request("status"), expected_handles)
+        counts, reasons, holds, halted, retry_at = summarize_status(request("status"), expected_handles)
         if halted:
             raise PilotError("gate_halted")
-        if counts["running"] or sum(reasons.values()) > counts["held"]:
+        if counts["running"]:
             raise PilotError("existing_pilot_holds")
-        if blocked_until > now() * 1000 and counts["pending"]:
-            raise PilotError("gate_blocked")
 
-        while counts["pending"] and runs < EXPECTED_COUNT:
+        while counts["pending"] and runs < MAX_RUN_REQUESTS:
+            resume = max(now() + (RUN_INTERVAL_SECONDS if runs else 0), retry_at / 1000)
+            if resume >= deadline:
+                raise PilotError("waiting_for_free_quota_or_provider")
+            delay = resume - now()
+            if delay > 0:
+                sleep(delay)
             previous_review = counts["review"]
             previous_held = counts["held"]
             runs += 1
@@ -156,20 +173,18 @@ def run_pilot(request, expected_handles, sleep=time.sleep, now=time.time):
                 outcome = request("run").get("outcome")
             except PilotError as error:
                 run_error = error
-            counts, reasons, holds, halted, _ = summarize_status(request("status"), expected_handles)
+            counts, reasons, holds, halted, retry_at = summarize_status(request("status"), expected_handles)
             if run_error:
                 raise run_error
-            if outcome not in ("review", "held"):
+            if outcome not in ("review", "held", "pending", "daily_limit"):
                 safe_outcome = outcome if isinstance(outcome, str) and outcome in RUN_OUTCOMES else "unexpected_outcome"
                 raise PilotError(safe_outcome)
-            if halted or counts["running"] or sum(reasons.values()) > counts["held"]:
+            if halted or counts["running"]:
                 raise PilotError("pilot_holds")
             if counts["review"] != previous_review + int(outcome == "review") or (
                 counts["held"] != previous_held + int(outcome == "held")
             ):
                 raise PilotError("pilot_did_not_advance")
-            if counts["pending"]:
-                sleep(RUN_INTERVAL_SECONDS)
 
         if counts["held"]:
             raise PilotError("held_products_need_review")

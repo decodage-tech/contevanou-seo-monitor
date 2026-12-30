@@ -393,7 +393,7 @@ test("an existing worker still handles its own fetch, cron, and waitUntil calls"
   assert.equal(fx.db.prepare.mock.callCount(), 0);
   assert.deepEqual(await Promise.all(tasks), ["legacy cron"]);
   tasks.length = 0;
-  const geminiEvent = { cron: "*/2 * * * *" };
+  const geminiEvent = { cron: "*/15 * * * *" };
   await worker.scheduled(geminiEvent, fx.env, ctx);
   assert.deepEqual(scheduled.mock.calls[1].arguments, [geminiEvent, fx.env, ctx]);
   assert.equal(tasks.length, 1);

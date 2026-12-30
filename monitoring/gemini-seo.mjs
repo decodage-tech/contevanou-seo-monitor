@@ -279,7 +279,7 @@ export function withGeminiSeo(worker) {
     async scheduled(event, env, ctx) {
       const legacy = worker.scheduled?.(event, env, ctx);
       // The dashboard's single-run schedule test does not provide a cron expression.
-      if (!event.cron || event.cron === "*/2 * * * *") {
+      if (!event.cron || event.cron === "*/15 * * * *") {
         ctx.waitUntil(runGeminiSeo(env).then(outcome => {
           console.log("Gemini SEO", outcome);
           return outcome;
