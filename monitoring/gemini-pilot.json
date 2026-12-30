@@ -1,0 +1,211 @@
+{
+  "batch": "bilingual-pilot-20261230",
+  "handles": [
+    "trente-deux-sunray-green-ref-3201vs",
+    "trente-deux-secret-ref-3201sb",
+    "vm14-m01nwhe-ssb",
+    "j3-rbknbk-ssd",
+    "vm15-m01ygr-ssb",
+    "rk-bq0003s",
+    "rk-av0140e",
+    "7776-stc-65501",
+    "antarctique-passage-de-drake-glacier-blue",
+    "ald-g-st01-grn-r-gbkl"
+  ],
+  "priority": 10,
+  "observedDateJst": "2026-12-30",
+  "linkTargets": {
+    "ja": [
+      "https://www.contevanou.com/pages/access",
+      "https://www.contevanou.com/pages/inquiry",
+      "https://www.contevanou.com/pages/japan-tax-free-watch-jewelry-dealer"
+    ],
+    "en": [
+      "https://en.contevanou.com/pages/access",
+      "https://en.contevanou.com/pages/inquiry",
+      "https://en.contevanou.com/pages/japan-tax-free-watch-jewelry-dealer"
+    ]
+  },
+  "expected": [
+    {
+      "handle": "trente-deux-sunray-green-ref-3201vs",
+      "reference": "3201VS",
+      "brand": "TRILOBE",
+      "canonical": {
+        "ja": "https://www.contevanou.com/products/trente-deux-sunray-green-ref-3201vs",
+        "en": "https://en.contevanou.com/products/trente-deux-sunray-green-ref-3201vs"
+      },
+      "collection": {
+        "ja": "https://www.contevanou.com/collections/trilobe",
+        "en": "https://en.contevanou.com/collections/trilobe"
+      },
+      "priceJpyObserved": 3960000,
+      "availabilityObserved": "InStock",
+      "caseThicknessMm": 10.15,
+      "calibreContains": "X-Nihilo",
+      "qualityCheck": "Retain rotating-ring handless display and the green sunray dial."
+    },
+    {
+      "handle": "trente-deux-secret-ref-3201sb",
+      "reference": "3201SB",
+      "brand": "TRILOBE",
+      "canonical": {
+        "ja": "https://www.contevanou.com/products/trente-deux-secret-ref-3201sb",
+        "en": "https://en.contevanou.com/products/trente-deux-secret-ref-3201sb"
+      },
+      "collection": {
+        "ja": "https://www.contevanou.com/collections/trilobe",
+        "en": "https://en.contevanou.com/collections/trilobe"
+      },
+      "priceJpyObserved": 4950000,
+      "availabilityObserved": "InStock",
+      "caseThicknessMm": 10.15,
+      "calibreContains": "X-Nihilo",
+      "qualityCheck": "Retain the star map motif and the publicly stated France–Japan theme. The page states Yoyogi try-on and purchase are available."
+    },
+    {
+      "handle": "vm14-m01nwhe-ssb",
+      "reference": "VM14-M01NWHE-SSB",
+      "brand": "MINASE",
+      "canonical": {
+        "ja": "https://www.contevanou.com/products/vm14-m01nwhe-ssb",
+        "en": "https://en.contevanou.com/products/vm14-m01nwhe-ssb"
+      },
+      "collection": {
+        "ja": "https://www.contevanou.com/collections/collections-minase",
+        "en": "https://en.contevanou.com/collections/collections-minase"
+      },
+      "priceJpyObserved": 726000,
+      "availabilityObserved": "InStock",
+      "caseThicknessMm": 11,
+      "calibreContains": "KT7002",
+      "qualityCheck": "Preserve the white Yukihira dial and the limit of 20 pieces worldwide. Do not confuse it with the Purple Black or standard white reference."
+    },
+    {
+      "handle": "j3-rbknbk-ssd",
+      "reference": "J3-RBKNBK-SSD",
+      "brand": "MINASE",
+      "canonical": {
+        "ja": "https://www.contevanou.com/products/j3-rbknbk-ssd",
+        "en": "https://en.contevanou.com/products/j3-rbknbk-ssd"
+      },
+      "collection": {
+        "ja": "https://www.contevanou.com/collections/collections-minase",
+        "en": "https://en.contevanou.com/collections/collections-minase"
+      },
+      "priceJpyObserved": 281600,
+      "availabilityObserved": "InStock",
+      "caseThicknessMm": 9.9,
+      "calibreContains": "90S5",
+      "qualityCheck": "Black is the dial color. Light Sand Dial describes the dial texture, not a beige variant."
+    },
+    {
+      "handle": "vm15-m01ygr-ssb",
+      "reference": "VM15-M01YGR-SSB",
+      "brand": "MINASE",
+      "canonical": {
+        "ja": "https://www.contevanou.com/products/vm15-m01ygr-ssb",
+        "en": "https://en.contevanou.com/products/vm15-m01ygr-ssb"
+      },
+      "collection": {
+        "ja": "https://www.contevanou.com/collections/collections-minase",
+        "en": "https://en.contevanou.com/collections/collections-minase"
+      },
+      "priceJpyObserved": 726000,
+      "availabilityObserved": "InStock",
+      "caseThicknessMm": 13,
+      "calibreContains": "KT7002",
+      "qualityCheck": "Retain the green Yukihira dial, date and rectangular case. Do not borrow DIVIDO specs."
+    },
+    {
+      "handle": "rk-bq0003s",
+      "reference": "RK-BQ0003S",
+      "brand": "ORIENT STAR",
+      "canonical": {
+        "ja": "https://www.contevanou.com/products/rk-bq0003s",
+        "en": "https://en.contevanou.com/products/rk-bq0003s"
+      },
+      "collection": {
+        "ja": "https://www.contevanou.com/collections/orient-star",
+        "en": "https://en.contevanou.com/collections/orient-star"
+      },
+      "priceJpyObserved": 132000,
+      "availabilityObserved": "InStock",
+      "caseThicknessMm": 11.8,
+      "calibreContains": "F7542",
+      "qualityCheck": "Retain Sakigake and the 75th anniversary, with wrist circumference 140 to approx. 190 mm and weight 138 g. Do not borrow another color's limited edition quantity."
+    },
+    {
+      "handle": "rk-av0140e",
+      "reference": "RK-AV0140E",
+      "brand": "ORIENT STAR",
+      "canonical": {
+        "ja": "https://www.contevanou.com/products/rk-av0140e",
+        "en": "https://en.contevanou.com/products/rk-av0140e"
+      },
+      "collection": {
+        "ja": "https://www.contevanou.com/collections/orient-star",
+        "en": "https://en.contevanou.com/collections/orient-star"
+      },
+      "priceJpyObserved": 108900,
+      "availabilityObserved": "InStock",
+      "caseThicknessMm": 12,
+      "calibreContains": "F6F44",
+      "qualityCheck": "Retain Modern Skeleton, green gradient, 1,600 worldwide and 750 in Japan."
+    },
+    {
+      "handle": "7776-stc-65501",
+      "reference": "7776-STC-65501",
+      "brand": "RAYMOND WEIL",
+      "canonical": {
+        "ja": "https://www.contevanou.com/products/7776-stc-65501",
+        "en": "https://en.contevanou.com/products/7776-stc-65501"
+      },
+      "collection": {
+        "ja": "https://www.contevanou.com/collections/collections-raymond-weil",
+        "en": "https://en.contevanou.com/collections/collections-raymond-weil"
+      },
+      "priceJpyObserved": 715000,
+      "availabilityObserved": "InStock",
+      "caseThicknessMm": 12.9,
+      "calibreContains": "RW5030",
+      "qualityCheck": "Retain the 500-piece automatic chronograph. Flag the light-blue/dark-blue product specification versus silver-tone/black in the lead ALT in both languages for visual review."
+    },
+    {
+      "handle": "antarctique-passage-de-drake-glacier-blue",
+      "reference": "CZANT_PdDGB",
+      "brand": "CZAPEK",
+      "canonical": {
+        "ja": "https://www.contevanou.com/products/antarctique-passage-de-drake-glacier-blue",
+        "en": "https://en.contevanou.com/products/antarctique-passage-de-drake-glacier-blue"
+      },
+      "collection": {
+        "ja": "https://www.contevanou.com/collections/collections-czapek",
+        "en": "https://en.contevanou.com/collections/collections-czapek"
+      },
+      "priceJpyObserved": 4290000,
+      "availabilityObserved": "InStock",
+      "caseThicknessMm": 10.6,
+      "calibreContains": "SXH5",
+      "qualityCheck": "Preserve Antarctique Passage de Drake Glacier Blue, 40.5 mm and the 120 m water resistance. Do not confuse it with the smaller model or the alternate handle."
+    },
+    {
+      "handle": "ald-g-st01-grn-r-gbkl",
+      "reference": "ALD-G-ST01-GRN-R-GBKL",
+      "brand": "DENNISON",
+      "canonical": {
+        "ja": "https://www.contevanou.com/products/ald-g-st01-grn-r-gbkl",
+        "en": "https://en.contevanou.com/products/ald-g-st01-grn-r-gbkl"
+      },
+      "collection": {
+        "ja": "https://www.contevanou.com/collections/collections-dennison",
+        "en": "https://en.contevanou.com/collections/collections-dennison"
+      },
+      "priceJpyObserved": 143000,
+      "availabilityObserved": "InStock",
+      "caseThicknessMm": 6.05,
+      "calibreContains": "1062",
+      "qualityCheck": "Preserve gold PVD, natural green malachite and Ronda quartz. Explain that natural patterns vary. Do not infer exotic leather or automatic movement."
+    }
+  ]
+}
