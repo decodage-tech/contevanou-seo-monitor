@@ -53,6 +53,15 @@ jobs:
           PYTHONPATH: ${{ runner.temp }}/seo-deps:${{ github.workspace }}/monitor-runtime/oci
         run: python3 monitoring/public_seo.py discover
 
+      - name: Queue bilingual merchandise diagnoses
+        if: vars.CONTEVANOU_GEMINI_SEO_ENABLED == 'true' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main'
+        continue-on-error: true
+        env:
+          PYTHONPATH: ${{ runner.temp }}/seo-deps:${{ github.workspace }}/monitor-runtime/oci
+          CONTEVANOU_INVENTORY: ${{ steps.inventory.outputs.inventory }}
+          GEMINI_SEO_ADMIN_TOKEN: ${{ secrets.CONTEVANOU_GEMINI_SEO_ADMIN_TOKEN }}
+        run: python3 -u monitoring/gemini_queue.py
+
   storefront:
     needs: sitemaps
     name: SEO (${{ matrix.locale }})
