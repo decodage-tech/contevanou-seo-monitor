@@ -1,5 +1,6 @@
-"""Run the ten pre-seeded Gemini pilot jobs and report aggregate D1 status."""
+"""Process one queued diagnosis or run the fixed Gemini pilot batch."""
 
+import argparse
 from collections import Counter
 from http.client import HTTPException
 import json
@@ -198,16 +199,32 @@ def run_pilot(request, expected_handles, sleep=time.sleep, now=time.time):
 
 
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--once", action="store_true", help="Run at most one queued diagnosis")
+    args = parser.parse_args()
     token = os.environ.get("GEMINI_SEO_ADMIN_TOKEN", "")
     if not re.fullmatch(r"[!-~]{32,256}", token):
+        if args.once:
+            print("Gemini diagnostics require the existing queue secret.")
+            return 1
         report("pilot_secret_unavailable", 0, Counter(), Counter())
         return 1
+    opener = build_opener(RejectRedirects)
+    if args.once:
+        try:
+            outcome = checked_request(opener, token, "run").get("outcome")
+        except PilotError as error:
+            print(json.dumps({"outcome": str(error)}))
+            return 1
+        if not isinstance(outcome, str) or outcome not in RUN_OUTCOMES | {"review"}:
+            outcome = "unexpected_outcome"
+        print(json.dumps({"outcome": outcome}))
+        return int(outcome in {"disabled", "halted", "lease_expired", "unexpected_outcome"})
     try:
         handles = read_handles()
     except PilotError as error:
         report(str(error), 0, Counter(), Counter())
         return 1
-    opener = build_opener(RejectRedirects)
     return run_pilot(lambda operation: checked_request(opener, token, operation), handles)
 
 

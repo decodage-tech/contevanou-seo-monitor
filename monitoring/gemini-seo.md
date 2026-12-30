@@ -16,7 +16,7 @@
 3. Cloudflareのシークレットとして `GEMINI_SEO_KEY` と `GEMINI_SEO_ADMIN_TOKEN` を保存する。設定値として、確認済みプロジェクトIDを `GEMINI_SEO_FREE_PROJECT`、稼働方式を `GEMINI_SEO_MODE=free-only`、公開確認済みデータのみ利用する `GEMINI_SEO_SOURCE=verified-d1`、診断の日次上限を承認済みの `GEMINI_SEO_DAILY_LIMIT=20` に設定する。
 4. 指定ブランチの手動パイロットで `gemini-pilot.json` の10件の日英ページを再取得する。公開ページの検証を全件通過したら既存D1へ検証済み情報を登録し、日英の文案、品番・仕様・価格、ALTと誘導先の根拠を全件点検する。
 5. `node --test monitoring/test-gemini-seo.mjs monitoring/test_gemini_provider.mjs` で無料枠の扱いと既存処理を確認する。サイトマップと既存のAI監視の回帰テストも実行する。
-6. すべての検証合格後に、既存Workerに15分間隔のCron（1回につき最大1商品）を設定する。既存GitHubワークフローのシークレット名 `CONTEVANOU_GEMINI_SEO_ADMIN_TOKEN` を設定してから、リポジトリ変数 `CONTEVANOU_GEMINI_SEO_ENABLED` を `true` にする。監視は既存の日英サイトマップ一覧から1日10件を登録する。再試行の余裕として、無料枠を確認したうえで診断用の上限を1日20件にできる。
+6. すべての検証合格後に、既存GitHubワークフローのシークレット `CONTEVANOU_GEMINI_SEO_ADMIN_TOKEN` を設定し、リポジトリ変数 `CONTEVANOU_GEMINI_SEO_ENABLED` を `true` にする。日次の公開監視で日英サイトマップから最大10商品を登録する。同じワークフローが毎時04・19・34・49分を目安にWorkerを呼び、各回で最大1商品を診断する。定期起動はGitHub側に集約する。
 
 ## 保留と再開
 
