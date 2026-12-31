@@ -247,6 +247,138 @@ test("renewal selects bounded, distinct pending pairs and updates original jobs 
   assert.equal((await fx.status("older")).jobs.length, handles.length);
 });
 
+test("the JST selection reservation handles overlapping runs and reopens at the next midnight", async t => {
+  const midnight = Date.parse("2026-12-31T15:00:00Z");
+  const fx = fixture(t, midnight - 1);
+  fx.env.GEMINI_SEO_SOURCE = "verified-d1";
+  function select(token = testToken) {
+    return geminiSeoRequest(new Request(`${route}/selection`, {
+      method: "POST", headers: { authorization: `Bearer ${token}` },
+    }), fx.env);
+  }
+  assert.equal((await select("invalid")).status, 404);
+  const overlapping = await Promise.all([select(), select(), select()]);
+  const results = await Promise.all(overlapping.map(result => result.json()));
+  assert.equal(results.filter(result => result.alreadySelected).length, 2);
+  assert.deepEqual(results.find(result => !result.alreadySelected), {
+    day: "2026-12-31", jobs: [], excluded: [],
+  });
+  fx.setTime(midnight);
+  assert.deepEqual(await (await select()).json(), { day: "2027-01-01", jobs: [], excluded: [] });
+  assert.deepEqual(await (await select()).json(), { day: "2027-01-01", alreadySelected: true });
+});
+
+test("failed renewals enter cooldown, preserve provider deadlines and resume the original jobs", async t => {
+  const fx = fixture(t);
+  fx.env.GEMINI_SEO_SOURCE = "verified-d1";
+  const old = ["watch-one", "watch-two"];
+  function captured(handles, at) {
+    return { capturedAt: new Date(at).toISOString(), evidence: handles.map(knownProduct) };
+  }
+  function mark(handles) {
+    return geminiSeoRequest(new Request(`${route}/refresh`, {
+      method: "POST", headers: { authorization: `Bearer ${testToken}` }, body: JSON.stringify({ handles }),
+    }), fx.env);
+  }
+  await fx.enqueue("original", old, 10, captured(old, startTime));
+  await fx.enqueue("duplicate", [old[1]], 20, captured([old[1]], startTime));
+  const failureTime = startTime + 37 * 3_600_000;
+  const due = failureTime + 72 * 3_600_000;
+  const providerResume = due + 3_600_000;
+  const providerLimit = Object.assign(new Error("429"), { kind: "quota", retryAt: providerResume });
+  assert.equal(await fx.run({ diagnose: async () => { throw providerLimit; } }), "pending");
+
+  fx.setTime(failureTime);
+  const fresh = ["new-watch"];
+  await fx.enqueue("new", fresh, 40, captured(fresh, failureTime));
+  assert.equal((await mark([...old, old[0]])).status, 400);
+  assert.deepEqual(await (await mark([...old, ...fresh])).json(), { held: 3 });
+  assert.deepEqual(await (await mark(old)).json(), { held: 0 });
+  assert.equal((await fx.status("new")).jobs[0].state, "pending");
+  const failed = (await fx.status("original")).jobs;
+  assert.deepEqual(failed.map(job => [job.state, job.reason, job.attempts, job.available_ms]), [
+    ["held", "public_evidence_renewal_failed", 1, providerResume],
+    ["held", "public_evidence_renewal_failed", 0, due],
+  ]);
+  assert.equal((await fx.status("duplicate")).jobs[0].state, "held");
+  assert.deepEqual(await (await fx.refresh()).json(), { jobs: [] });
+  assert.equal(fx.diagnose.mock.callCount(), 0);
+
+  const selection = await geminiSeoRequest(new Request(`${route}/selection`, {
+    method: "POST", headers: { authorization: `Bearer ${testToken}` },
+  }), fx.env);
+  assert.deepEqual((await selection.json()).excluded.sort(), [...old, ...fresh].sort());
+
+  fx.setTime(due - 1);
+  assert.ok(!(await (await fx.refresh()).json()).jobs.some(job => old.includes(job.handle)));
+  fx.setTime(due);
+  const targets = (await (await fx.refresh()).json()).jobs;
+  assert.ok(targets.some(job => job.handle === old[1]));
+  assert.ok(!targets.some(job => job.handle === old[0]));
+  assert.equal((await fx.enqueue("original", old, 50, { ...captured(old, due), refreshOnly: true })).status, 202);
+  const resumed = (await fx.status("original")).jobs;
+  assert.deepEqual(resumed.map(job => [job.state, job.reason, job.attempts, job.available_ms]), [
+    ["pending", null, 1, providerResume],
+    ["pending", null, 0, due],
+  ]);
+  assert.equal((await fx.status("duplicate")).jobs[0].state, "pending");
+  assert.ok(!(await (await fx.refresh()).json()).jobs.some(job => old.includes(job.handle)));
+});
+
+test("scheduled starts are spaced by 15 minutes even when stale evidence makes no Gemini call", async t => {
+  const fx = fixture(t);
+  fx.env.GEMINI_SEO_SOURCE = "verified-d1";
+  const stale = ["watch-old"];
+  await fx.enqueue("old", stale, 10, {
+    capturedAt: new Date(startTime).toISOString(), evidence: stale.map(knownProduct),
+  });
+  const later = startTime + 37 * 3_600_000;
+  fx.setTime(later);
+  const fresh = ["watch-fresh"];
+  await fx.enqueue("new", fresh, 20, {
+    capturedAt: new Date(later).toISOString(), evidence: fresh.map(knownProduct),
+  });
+  const first = await geminiSeoRequest(new Request(`${route}/run?scheduled=1`, {
+    method: "POST", headers: { authorization: `Bearer ${testToken}` },
+  }), fx.env);
+  assert.deepEqual(await first.json(), { outcome: "pending" });
+  assert.equal((await fx.status("old")).gate.requests, 0);
+  fx.setTime(later + 900_000 - 1);
+  assert.equal(await fx.run({ scheduled: true }), "idle");
+  assert.equal(fx.diagnose.mock.callCount(), 0);
+  fx.setTime(later + 900_000);
+  assert.equal(await fx.run({ scheduled: true }), "review");
+  assert.equal(fx.diagnose.mock.callCount(), 1);
+});
+
+test("at most twenty Gemini requests including failures count in a Pacific day", async t => {
+  const midnight = Date.parse("2026-12-30T08:00:00Z");
+  const first = midnight - 6 * 3_600_000;
+  const fx = fixture(t, first);
+  fx.env.GEMINI_SEO_DAILY_LIMIT = "20";
+  const watches = Array.from({ length: 20 }, (_, i) => `watch-${String(i).padStart(2, "0")}`);
+  await fx.enqueue("day", watches, 10);
+  const transient = Object.assign(new Error("temporary"), { kind: "transient" });
+  const diagnosis = t.mock.fn(async () => {
+    if (diagnosis.mock.callCount() === 0) throw transient;
+    return review;
+  });
+  assert.equal(await fx.run({ scheduled: true, diagnose: diagnosis }), "pending");
+  for (let i = 1; i < 20; i++) {
+    fx.setTime(first + i * 900_000);
+    assert.equal(await fx.run({ scheduled: true, diagnose: diagnosis }), "review");
+  }
+  fx.setTime(midnight - 1);
+  assert.equal(await fx.run({ scheduled: true, diagnose: diagnosis }), "daily_limit");
+  assert.equal(diagnosis.mock.callCount(), 20);
+  const capped = await fx.status("day");
+  assert.equal(capped.gate.requests, 20);
+  assert.equal(capped.jobs.filter(job => job.state === "review").length, 19);
+  fx.setTime(midnight);
+  assert.equal(await fx.run({ scheduled: true, diagnose: diagnosis }), "review");
+  assert.equal((await fx.status("day")).gate.requests, 1);
+});
+
 test("provider output persists only a known reason, never untrusted error text", async t => {
   const fx = fixture(t);
   await fx.enqueue("safe", ["watch-one"]);
@@ -322,7 +454,7 @@ test("disabled, paid, unconfirmed and incomplete configurations do not open the 
   const fx = fixture(t);
   const cases = [
     { GEMINI_SEO_MODE: "off" }, { GEMINI_SEO_MODE: "paid" }, { GEMINI_SEO_KEY: undefined },
-    { GEMINI_SEO_FREE_PROJECT: "other-project" }, { GEMINI_SEO_DAILY_LIMIT: "51" },
+    { GEMINI_SEO_FREE_PROJECT: "other-project" }, { GEMINI_SEO_DAILY_LIMIT: "21" },
     { GEMINI_SEO_DAILY_LIMIT: "0" }, { GEMINI_SEO_DAILY_LIMIT: "1.5" }, { SHOPIFY_EVENTS_DB: undefined },
   ];
   for (const overrides of cases) {

@@ -93,6 +93,7 @@ async function capture(handles, runtime) {
   try {
     const capturedAt = new Date().toISOString();
     const evidence = [];
+    const failed = [];
     for (const handle of handles) {
       const response = await worker.dispatchFetch(`http://localhost/${handle}`);
       const result = await response.json();
@@ -101,9 +102,10 @@ async function capture(handles, runtime) {
       } else {
         const accepted = /^storefront_(?:ja|en)_[a-z0-9_]{1,32}$/.test(result.reason);
         count(diagnostics, accepted ? result.reason : "evidence_parser_failure");
+        if (accepted) failed.push(handle);
       }
     }
-    return { capturedAt, evidence, diagnostics };
+    return { capturedAt, evidence, failed, diagnostics };
   } finally {
     await worker.dispose();
   }

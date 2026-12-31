@@ -1,14 +1,16 @@
 import { diagnoseWithGemini, nextPacificMidnight } from "./gemini-provider.mjs";
 import { loadPublicProductEvidence, StorefrontEvidenceError } from "./gemini-evidence.mjs";
 import {
-  pendingSnapshotRenewals, readPublicSnapshot, readQueueBody, SNAPSHOT_REQUIRED,
+  deferSnapshotRenewals, pendingSnapshotRenewals, readPublicSnapshot, readQueueBody,
+  reserveSnapshotSelection, SNAPSHOT_REQUIRED,
   snapshotWrites, validateSnapshotBatch,
 } from "./gemini-snapshot.mjs";
 
 const ROUTE = "/__seo/gemini";
 const LEASE_MS = 180_000;
 const MIN_INTERVAL_MS = 12_000;
-const MAX_DAILY_CALLS = 50;
+const SCHEDULED_INTERVAL_MS = 900_000;
+const MAX_DAILY_CALLS = 20;
 const MAX_QUEUE_SIZE = 250;
 const REVIEW_RETENTION_MS = 30 * 86_400_000;
 const HANDLE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
@@ -119,11 +121,29 @@ export async function geminiSeoRequest(request, env) {
       const candidates = await pendingSnapshotRenewals(db, Date.now());
       return response({ jobs: candidates.filter(job => validBatch(job.batch) && validHandle(job.handle)) });
     }
+    if (request.method === "POST" && url.pathname === ROUTE + "/selection" && verifySnapshot) {
+      const selection = await reserveSnapshotSelection(db, Date.now());
+      if (selection.alreadySelected) return response(selection);
+      return response({
+        ...selection,
+        jobs: selection.jobs.filter(job => validBatch(job.batch) && validHandle(job.handle)),
+        excluded: selection.excluded.filter(validHandle),
+      });
+    }
+    if (request.method === "POST" && url.pathname === ROUTE + "/refresh" && verifySnapshot) {
+      const handles = (await readQueueBody(request))?.handles;
+      if (!Array.isArray(handles) || handles.length < 1 || handles.length > 5 ||
+          !handles.every(validHandle) || new Set(handles).size !== handles.length) {
+        return response({ error: "invalid_request" }, 400);
+      }
+      return response({ held: await deferSnapshotRenewals(db, handles, Date.now()) });
+    }
     if (request.method === "POST" && url.pathname === ROUTE + "/queue") {
       return await enqueue(request, db, Date.now(), verifySnapshot);
     }
     if (request.method === "POST" && url.pathname === ROUTE + "/run") {
-      return response({ outcome: await runGeminiSeo(env) });
+      const scheduled = url.searchParams.get("scheduled") === "1";
+      return response({ outcome: await runGeminiSeo(env, { scheduled }) });
     }
   } catch {
     return response({ error: "diagnosis_storage_unavailable" }, 503);
@@ -156,6 +176,7 @@ export async function runGeminiSeo(env, {
   now = Date.now,
   loadEvidence = loadPublicProductEvidence,
   diagnose = diagnoseWithGemini,
+  scheduled = false,
 } = {}) {
   if (!configured(env)) return "disabled";
   const db = env.SHOPIFY_EVENTS_DB;
@@ -174,13 +195,19 @@ export async function runGeminiSeo(env, {
   try {
     const cap = Number(env.GEMINI_SEO_DAILY_LIMIT);
     if (gate.period_end_ms > started && gate.requests >= cap) {
-      await db.prepare("UPDATE gemini_seo_gate SET blocked_until_ms = ? WHERE id = 1 AND lease = ?")
+      await db.prepare("UPDATE gemini_seo_gate SET blocked_until_ms = max(blocked_until_ms, ?) WHERE id = 1 AND lease = ?")
         .bind(gate.period_end_ms, lease).run();
       return "daily_limit";
     }
 
     const job = await claim(db, started, lease, leaseUntil);
     if (!job) return "idle";
+    if (scheduled) {
+      await db.prepare(`
+        UPDATE gemini_seo_gate SET blocked_until_ms = max(blocked_until_ms, ?)
+        WHERE id = 1 AND lease = ?
+      `).bind(now() + SCHEDULED_INTERVAL_MS, lease).run();
+    }
     let evidence;
     if (env.GEMINI_SEO_SOURCE === "verified-d1") {
       evidence = await readPublicSnapshot(db, job, now());
@@ -209,7 +236,7 @@ export async function runGeminiSeo(env, {
       db.prepare(`
         UPDATE gemini_seo_gate
         SET requests = CASE WHEN period_end_ms = ? THEN requests + 1 ELSE 1 END,
-            period_end_ms = ?, blocked_until_ms = ?
+            period_end_ms = ?, blocked_until_ms = max(blocked_until_ms, ?)
         WHERE id = 1 AND lease = ? AND lease_until_ms > ?
       `).bind(periodEnd, periodEnd, current + MIN_INTERVAL_MS, lease, current),
       db.prepare(`
@@ -230,7 +257,7 @@ export async function runGeminiSeo(env, {
         const delay = Math.min(3_600_000, 60_000 * (2 ** Math.min(6, job.attempts)));
         const resume = Math.max(failedAt + delay, retryAt);
         if (quota) {
-          await db.prepare("UPDATE gemini_seo_gate SET blocked_until_ms = ? WHERE id = 1 AND lease = ?")
+          await db.prepare("UPDATE gemini_seo_gate SET blocked_until_ms = max(blocked_until_ms, ?) WHERE id = 1 AND lease = ?")
             .bind(resume, lease).run();
         }
         await updateJob(db, job, lease, failedAt, "pending", resume, quota ? "gemini_quota" : "gemini_unavailable");
@@ -271,7 +298,7 @@ export function withGeminiSeo(worker) {
     ...worker,
     async fetch(request, env, ctx) {
       const path = new URL(request.url).pathname;
-      if (path === ROUTE || path === ROUTE + "/queue" || path === ROUTE + "/run" || path === ROUTE + "/refresh") {
+      if (path === ROUTE || ["/queue", "/run", "/refresh", "/selection"].some(suffix => path === ROUTE + suffix)) {
         return geminiSeoRequest(request, env);
       }
       return worker.fetch(request, env, ctx);
@@ -280,7 +307,7 @@ export function withGeminiSeo(worker) {
       const legacy = worker.scheduled?.(event, env, ctx);
       // The dashboard's single-run schedule test does not provide a cron expression.
       if (!event.cron || event.cron === "*/15 * * * *") {
-        ctx.waitUntil(runGeminiSeo(env).then(outcome => {
+        ctx.waitUntil(runGeminiSeo(env, { scheduled: true }).then(outcome => {
           console.log("Gemini SEO", outcome);
           return outcome;
         })

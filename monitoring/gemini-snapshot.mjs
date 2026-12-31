@@ -50,6 +50,8 @@ const FRESH_FOR_MS = 36 * 3_600_000;
 const RENEW_AFTER_MS = 30 * 3_600_000;
 const CLOCK_TOLERANCE_MS = 60_000;
 const READ_LIMIT = 128 * 1024;
+const RENEW_BACKOFF_MS = 72 * 3_600_000;
+const RENEWAL_FAILED = "public_evidence_renewal_failed";
 export const SNAPSHOT_REQUIRED = "verified_public_evidence_required";
 
 function onlyKeys(value, allowed) {
@@ -167,15 +169,18 @@ export function snapshotWrites(db, batch, handles, snapshot, now) {
     `).bind(batch, handle, snapshot.capturedMs, JSON.stringify(snapshot.products.get(handle)), batch, handle),
     db.prepare(`
       UPDATE gemini_seo_jobs
-      SET state = 'pending', reason = NULL, available_ms = ?, updated_ms = ?
+      SET state = 'pending', reason = NULL,
+        available_ms = CASE WHEN reason = ? THEN max(available_ms, ?) ELSE ? END, updated_ms = ?
       WHERE handle = ? AND EXISTS (
           SELECT 1 FROM gemini_seo_public_evidence WHERE batch = ? AND handle = ? AND captured_ms >= ?
         ) AND (
           (state = 'pending' AND reason = ?) OR
+          (state = 'held' AND reason = ?) OR
           (batch = ? AND state = 'held' AND attempts = 0 AND reason IN
             ('storefront_ja_http_denied', 'storefront_en_http_denied', 'public_source_ineligible'))
         )
-    `).bind(now, now, handle, batch, handle, snapshot.capturedMs, SNAPSHOT_REQUIRED, batch),
+    `).bind(RENEWAL_FAILED, now, now, now, handle, batch, handle, snapshot.capturedMs, SNAPSHOT_REQUIRED,
+      RENEWAL_FAILED, batch),
   ]);
 }
 
@@ -198,18 +203,55 @@ export async function readPublicSnapshot(db, job, now) {
 export async function pendingSnapshotRenewals(db, now) {
   const rows = await db.prepare(`
     WITH candidates AS (
-      SELECT batch, handle, priority, available_ms, created_ms,
+      SELECT batch, handle, priority, available_ms, created_ms, state = 'held' AS was_held,
         ROW_NUMBER() OVER (
-          PARTITION BY handle ORDER BY priority, available_ms, created_ms, batch
+          PARTITION BY handle ORDER BY state = 'held', priority, available_ms, created_ms, batch
         ) AS job_rank
       FROM gemini_seo_jobs AS job
-      WHERE state = 'pending' AND NOT EXISTS (
-        SELECT 1 FROM gemini_seo_public_evidence AS source
-        WHERE source.handle = job.handle AND captured_ms BETWEEN ? AND ?
-      )
+      WHERE (state = 'pending' OR (state = 'held' AND reason = ? AND available_ms <= ?))
+        AND NOT EXISTS (
+          SELECT 1 FROM gemini_seo_public_evidence AS source
+          WHERE source.handle = job.handle AND captured_ms BETWEEN ? AND ?
+        ) AND NOT EXISTS (
+          SELECT 1 FROM gemini_seo_jobs AS cooling
+          WHERE cooling.handle = job.handle AND cooling.state = 'held'
+            AND cooling.reason = ? AND cooling.updated_ms > ?
+        )
     )
     SELECT batch, handle FROM candidates WHERE job_rank = 1
-    ORDER BY priority, available_ms, created_ms, batch, handle LIMIT 10
-  `).bind(now - RENEW_AFTER_MS + 1, now + CLOCK_TOLERANCE_MS).all();
+    ORDER BY was_held, priority, available_ms, created_ms, batch, handle LIMIT 10
+  `).bind(RENEWAL_FAILED, now, now - RENEW_AFTER_MS + 1, now + CLOCK_TOLERANCE_MS,
+    RENEWAL_FAILED, now - RENEW_BACKOFF_MS).all();
   return rows.results;
+}
+
+export async function reserveSnapshotSelection(db, now) {
+  const day = new Date(now + 9 * 3_600_000).toISOString().slice(0, 10);
+  const jobs = await pendingSnapshotRenewals(db, now);
+  const excluded = await db.prepare(`
+    SELECT DISTINCT handle FROM gemini_seo_jobs
+    WHERE state IN ('pending', 'running') OR (state = 'held' AND reason = ?)
+  `).bind(RENEWAL_FAILED).all();
+  const reserved = await db.prepare(`
+    INSERT INTO gemini_seo_selection (id, day) VALUES (1, ?)
+    ON CONFLICT(id) DO UPDATE SET day = excluded.day WHERE gemini_seo_selection.day < excluded.day
+    RETURNING day
+  `).bind(day).first();
+  if (!reserved) return { day, alreadySelected: true };
+  return { day, jobs, excluded: excluded.results.map(row => row.handle) };
+}
+
+export async function deferSnapshotRenewals(db, handles, now) {
+  const results = await db.batch(handles.map(handle => db.prepare(`
+    UPDATE gemini_seo_jobs
+    SET state = 'held', reason = ?, available_ms = max(available_ms, ?), updated_ms = ?
+    WHERE handle = ? AND
+      (state = 'pending' OR (state = 'held' AND reason = ? AND available_ms <= ?))
+      AND NOT EXISTS (
+        SELECT 1 FROM gemini_seo_public_evidence AS source
+        WHERE source.handle = ? AND captured_ms BETWEEN ? AND ?
+      )
+  `).bind(RENEWAL_FAILED, now + RENEW_BACKOFF_MS, now, handle, RENEWAL_FAILED, now,
+    handle, now - RENEW_AFTER_MS + 1, now + CLOCK_TOLERANCE_MS)));
+  return results.reduce((held, result) => held + result.meta.changes, 0);
 }

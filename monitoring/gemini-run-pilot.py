@@ -22,6 +22,7 @@ BASE_URL = "https://contevanou-kv-d1-test.decodage.workers.dev/__seo/gemini"
 ROUTES = {
     "status": ("GET", f"{BASE_URL}?batch={BATCH}", 15),
     "run": ("POST", f"{BASE_URL}/run", 55),
+    "scheduled_run": ("POST", f"{BASE_URL}/run?scheduled=1", 55),
 }
 STATES = ("pending", "running", "review", "held")
 JOB_REASONS = {
@@ -31,7 +32,7 @@ JOB_REASONS = {
     "unexpected_provider_service_tier", "missing_public_product_page", "invalid_product_handle",
     "invalid_diagnosis_schema_or_sources", "invalid_diagnosis_sections",
     "invalid_diagnosis_citations", "invalid_diagnosis_language", "incomplete_or_blocked_diagnosis",
-    "invalid_diagnosis_json", "verified_public_evidence_required",
+    "invalid_diagnosis_json", "verified_public_evidence_required", "public_evidence_renewal_failed",
 }
 STOREFRONT_JOB_REASONS = {f"storefront_{locale}_{failure}" for locale in ("ja", "en") for failure in (
     "network", "http_rate_limited", "http_unavailable", "http_challenge", "http_denied", "http_not_found",
@@ -212,7 +213,7 @@ def main():
     opener = build_opener(RejectRedirects)
     if args.once:
         try:
-            outcome = checked_request(opener, token, "run").get("outcome")
+            outcome = checked_request(opener, token, "scheduled_run").get("outcome")
         except PilotError as error:
             print(json.dumps({"outcome": str(error)}))
             return 1
